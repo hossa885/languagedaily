@@ -106,16 +106,16 @@ export function buildNotificationPayload(
     return {
       slotKey,
       slot,
-      title: 'Guten Morgen — neues Wort & Idiom!',
-      body: 'Dein neues Wort und deine Redewendung des Tages sind jetzt bereit.',
+      title: '🌅 Guten Morgen — Neues Wort & Idiom!',
+      body: 'Dein morgendliches neues Wort und deine Redewendung des Tages sind jetzt bereit. Jetzt lernen!',
       arrivedAt: Date.now(),
     };
   }
   return {
     slotKey,
     slot,
-    title: 'Guten Abend — neues Wort & Idiom!',
-    body: 'Schau dir dein Abend-Update mit Wort und Redewendung an.',
+    title: '🌙 Guten Abend — Neues Wort & Idiom Update!',
+    body: 'Dein abendliches Update für dein neues Wort und deine Redewendung ist da. Jetzt wiederholen!',
     arrivedAt: Date.now(),
   };
 }

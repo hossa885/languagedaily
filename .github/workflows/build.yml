@@ -1,8 +1,11 @@
-name: Build and Check
+name: Build and Generate APK
 
 on:
   push:
-  pull_request:
+    branches:
+      - master
+      - main
+      - '*'
   workflow_dispatch:
 
 jobs:
@@ -19,11 +22,41 @@ jobs:
           node-version: 22
           cache: 'npm'
 
+      - name: Setup Java JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Install dependencies
         run: npm install
 
       - name: Type check
         run: npm run lint
 
-      - name: Build project
+      - name: Build web project
         run: npm run build
+
+      - name: Add Capacitor Android platform
+        run: |
+          npx cap add android || true
+          npx cap copy android
+          npx cap update android
+
+      - name: Build Android APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LinguaDaily-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Web Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LinguaDaily-Web
+          path: dist/

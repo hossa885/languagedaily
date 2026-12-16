@@ -772,10 +772,13 @@ export function IdiomScreen({
     }
   }, [normalizedLang, ownState, today, idiom, onRecordIdiom]);
 
-  const others = useMemo(
-    () => ['de', 'en', 'ar'].filter((l) => l !== normalizedLang),
-    [normalizedLang],
-  );
+  const translationLangs = useMemo(() => {
+    const list = ['en', 'de', 'ar'];
+    if (normalizedLang && !list.includes(normalizedLang)) {
+      list.push(normalizedLang);
+    }
+    return list;
+  }, [normalizedLang]);
 
   const textFor = (lang: string): { text: string; meaning: string } | null => {
     const bundled = bundledIdiomTranslation(idiom, lang);
@@ -793,7 +796,7 @@ export function IdiomScreen({
       lang: normalizedLang,
     });
   }
-  for (const lang of others) {
+  for (const lang of translationLangs.filter((l) => l !== normalizedLang)) {
     const t = textFor(lang);
     if (t) {
       playSteps.push({
@@ -977,9 +980,9 @@ export function IdiomScreen({
 
           <GlassCard>
             <h2 className="text-base font-bold text-[#FFC857] mb-2">
-              Translations
+              Original &amp; Übersetzungen
             </h2>
-            {others.map((lang) => {
+            {translationLangs.map((lang) => {
               const t = textFor(lang);
               if (t) {
                 return (
@@ -994,14 +997,13 @@ export function IdiomScreen({
               return (
                 <p key={lang} className="py-2 text-sm text-white/60">
                   {states[lang]?.status === 'failed'
-                    ? `${lang.toUpperCase()}: could not load`
-                    : `${lang.toUpperCase()}: loading...`}
+                    ? `${lang.toUpperCase()}: konnte nicht geladen werden`
+                    : `${lang.toUpperCase()}: lädt...`}
                 </p>
               );
             })}
             <p className="mt-2 text-xs text-white/55">
-              Idioms are not meant literally - the translation may differ from the
-              usual expression in that language.
+              Redewendungen sind meist sinngemäß übersetzt und weichen von der wortwörtlichen Übersetzung ab.
             </p>
           </GlassCard>
         </div>

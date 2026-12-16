@@ -154,11 +154,8 @@ async function translateWithGemini(english: string, target: string): Promise<str
   const targetName = LANGUAGE_NAMES[target] || target;
   try {
     const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-2.5-flash',
       contents: `Translate the following English text into ${targetName} (${target}). Return only the translated text with no quotes, explanation, or extra commentary:\n\n${english}`,
-      config: {
-        thinkingConfig: { thinkingLevel: 'LOW' as any },
-      },
     });
     const text = response.text?.trim() || '';
     return text || null;
@@ -220,10 +217,9 @@ export async function translateIdiom(
   if (ai) {
     try {
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-2.5-flash',
         contents: `Provide the closest natural idiomatic equivalent (or natural idiomatic translation) and its explanation in ${targetName} (${target}) for the English idiom below.\nIdiom: "${enText}"\nMeaning: "${enMeaning}"\nBoth fields must be written in ${targetName}.`,
         config: {
-          thinkingConfig: { thinkingLevel: 'LOW' as any },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -292,7 +288,7 @@ export async function generateSecondSentence(params: {
   const targetName = LANGUAGE_NAMES[targetLang] || targetLang;
   try {
     const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-2.5-flash',
       contents: [
         `Create ONE brand-new, natural example sentence using the word "${enWord}" (translated as "${targetWord}" in ${targetName}).`,
         `Requirements:`,
@@ -304,7 +300,6 @@ export async function generateSecondSentence(params: {
         `- Also provide the matching English translation (enSentence2), German translation (deSentence2), and Arabic translation (arSentence2).`,
       ].join('\n'),
       config: {
-        thinkingConfig: { thinkingLevel: 'LOW' as any },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,

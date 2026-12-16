@@ -447,9 +447,9 @@ export default function App() {
           {/* Bottom Navigation Bar */}
           <nav
             aria-label="Primary navigation"
-            className="fixed bottom-0 inset-x-0 z-20 bg-[#14112B]/90 backdrop-blur-md border-t border-white/10 safe-bottom-nav"
+            className="fixed bottom-0 inset-x-0 z-40 bg-[#14112B]/95 backdrop-blur-lg border-t border-white/15 safe-bottom-nav shadow-2xl"
           >
-            <div className="max-w-xl mx-auto grid grid-cols-5 px-2">
+            <div className="max-w-xl mx-auto grid grid-cols-5 px-1 sm:px-2">
               {NAV_TABS.map(({ id, label, Icon }) => {
                 const active = tab === id;
                 return (
@@ -457,18 +457,18 @@ export default function App() {
                     key={id}
                     type="button"
                     onClick={() => setTab(id)}
-                    className="flex flex-col items-center justify-center py-1 gap-1 text-xs transition-colors"
+                    className="flex flex-col items-center justify-center py-1 gap-1 text-[11px] sm:text-xs transition-colors touch-manipulation"
                   >
                     <span
-                      className={`px-3.5 py-1 rounded-full transition-colors ${
-                        active ? 'bg-[#7C5CFF]/55 text-white' : 'text-white/60'
+                      className={`px-3 py-1 rounded-full transition-colors ${
+                        active ? 'bg-[#7C5CFF]/60 text-white shadow-md' : 'text-white/60 hover:text-white/80'
                       }`}
                     >
                       <Icon className="w-4 h-4" />
                     </span>
                     <span
                       className={
-                        active ? 'text-white font-semibold' : 'text-white/60'
+                        active ? 'text-white font-bold tracking-tight' : 'text-white/70 font-medium'
                       }
                     >
                       {label}

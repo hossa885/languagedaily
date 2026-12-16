@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/core": "^6.0.0",
     "@firebase/eslint-plugin-security-rules": "*",
     "@google/genai": "*",
     "@tailwindcss/vite": "^4.0.0",
@@ -29,6 +30,8 @@
     "vite": "^6.0.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^6.0.0",
+    "@capacitor/cli": "^6.0.0",
     "@types/express": "*",
     "@types/node": "*",
     "@types/react": "*",
