@@ -6,14 +6,80 @@ export interface SpeechStep {
 const FEMALE_PITCH = 1.15;
 const MALE_PITCH = 0.8;
 
-const FEMALE_HINTS = ['female', 'woman', 'girl', 'samantha', 'victoria', 'karen', 'moira', 'tessa', 'fiona', 'katja', 'hedda', 'anna', 'amelie', 'monica', 'alice', 'yuna', 'kyoko', 'sara', 'laura', 'helena'];
-const MALE_HINTS = ['male', 'man', 'boy', 'daniel', 'alex', 'fred', 'thomas', 'martin', 'stefan', 'jorge', 'luca', 'tarik', 'maged', 'rishi', 'oliver', 'aaron'];
+const FEMALE_HINTS = [
+  'female',
+  'woman',
+  'girl',
+  'samantha',
+  'victoria',
+  'karen',
+  'moira',
+  'tessa',
+  'fiona',
+  'katja',
+  'hedda',
+  'anna',
+  'amelie',
+  'monica',
+  'alice',
+  'yuna',
+  'kyoko',
+  'sara',
+  'laura',
+  'helena',
+];
+const MALE_HINTS = [
+  'male',
+  'man',
+  'boy',
+  'daniel',
+  'alex',
+  'fred',
+  'thomas',
+  'martin',
+  'stefan',
+  'jorge',
+  'luca',
+  'tarik',
+  'maged',
+  'rishi',
+  'oliver',
+  'aaron',
+];
 
 function guessGender(name: string): 'female' | 'male' | 'unknown' {
   const lower = name.toLowerCase();
   if (FEMALE_HINTS.some((h) => lower.includes(h))) return 'female';
   if (MALE_HINTS.some((h) => lower.includes(h))) return 'male';
   return 'unknown';
+}
+
+function toFullLangTag(lang: string): string {
+  const base = (lang || 'en').trim().toLowerCase().split('-')[0];
+  const map: Record<string, string> = {
+    en: 'en-US',
+    de: 'de-DE',
+    ar: 'ar-SA',
+    es: 'es-ES',
+    fr: 'fr-FR',
+    it: 'it-IT',
+    nl: 'nl-NL',
+    pl: 'pl-PL',
+    pt: 'pt-BR',
+    ru: 'ru-RU',
+    tr: 'tr-TR',
+    zh: 'zh-CN',
+    ja: 'ja-JP',
+    ko: 'ko-KR',
+    hi: 'hi-IN',
+  };
+  return map[base] || `${base}-${base.toUpperCase()}`;
+}
+
+function getGoogleTtsUrl(text: string, lang: string): string {
+  const base = (lang || 'en').trim().toLowerCase().split('-')[0];
+  const q = encodeURIComponent(text.trim());
+  return `https://translate.google.com/translate_tts?ie=UTF-8&q=${q}&tl=${base}&client=tw-ob`;
 }
 
 export class WebSpeechEngine {
@@ -140,9 +206,6 @@ export class WebSpeechEngine {
     const step = this.steps[index];
     const female = this.female;
 
-    const dataUrl = await this.fetchNaturalAudio(step, female);
-    if (runToken !== this.token) return;
-
     const scheduleNext = () => {
       if (runToken !== this.token) return;
       const delay = index + 1 >= this.steps.length ? 1400 : 350;
@@ -153,26 +216,59 @@ export class WebSpeechEngine {
       }, delay);
     };
 
+    const playAudioUrl = (url: string): Promise<boolean> => {
+      return new Promise((resolve) => {
+        const audio = new Audio(url);
+        this.audioEl = audio;
+        let finished = false;
+
+        audio.onended = () => {
+          if (this.audioEl === audio) this.audioEl = null;
+          if (!finished) {
+            finished = true;
+            scheduleNext();
+            resolve(true);
+          }
+        };
+
+        audio.onerror = () => {
+          if (this.audioEl === audio) this.audioEl = null;
+          if (!finished) {
+            finished = true;
+            resolve(false);
+          }
+        };
+
+        audio
+          .play()
+          .then(() => {
+            // Started successfully
+          })
+          .catch(() => {
+            if (this.audioEl === audio) this.audioEl = null;
+            if (!finished) {
+              finished = true;
+              resolve(false);
+            }
+          });
+      });
+    };
+
+    // 1. Try server TTS endpoint /api/tts
+    const dataUrl = await this.fetchNaturalAudio(step, female);
+    if (runToken !== this.token) return;
+
     if (dataUrl) {
-      const audio = new Audio(dataUrl);
-      this.audioEl = audio;
-      audio.onended = () => {
-        if (this.audioEl === audio) this.audioEl = null;
-        scheduleNext();
-      };
-      audio.onerror = () => {
-        if (this.audioEl === audio) this.audioEl = null;
-        scheduleNext();
-      };
-      try {
-        await audio.play();
-        return;
-      } catch {
-        // Fall through to browser speechSynthesis if Audio.play is blocked/fails
-        if (this.audioEl === audio) this.audioEl = null;
-      }
+      const ok = await playAudioUrl(dataUrl);
+      if (ok || runToken !== this.token) return;
     }
 
+    // 2. Try direct Google TTS audio stream
+    const googleUrl = getGoogleTtsUrl(step.text, step.lang);
+    const googleOk = await playAudioUrl(googleUrl);
+    if (googleOk || runToken !== this.token) return;
+
+    // 3. Fallback to Web Speech API (speechSynthesis)
     this.speakBrowserFallback(step, runToken, scheduleNext);
   }
 
@@ -181,44 +277,76 @@ export class WebSpeechEngine {
     runToken: number,
     onDone: () => void,
   ): void {
-    if (!('speechSynthesis' in window)) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       onDone();
       return;
     }
 
     const synth = window.speechSynthesis;
-    const voices = synth.getVoices();
-    const matching = voices.filter(
-      (v) => v.lang.toLowerCase().split('-')[0] === step.lang.toLowerCase(),
-    );
-
-    if (voices.length > 0 && matching.length === 0 && !this.warned.has(step.lang)) {
-      this.warned.add(step.lang);
-      this.onMissingVoice?.(step.lang);
+    try {
+      synth.cancel();
+      if (synth.paused) {
+        synth.resume();
+      }
+    } catch {
+      // Ignore
     }
 
-    const wanted = this.female ? 'female' : 'male';
-    const pickedVoice =
-      matching.find((v) => guessGender(v.name) === wanted) ||
-      matching.find((v) => guessGender(v.name) === 'unknown') ||
-      matching[0] ||
-      null;
+    const fullTag = toFullLangTag(step.lang);
+    const baseLang = step.lang.toLowerCase().split('-')[0];
 
-    const utterance = new SpeechSynthesisUtterance(step.text);
-    utterance.lang = pickedVoice?.lang || step.lang;
-    if (pickedVoice) utterance.voice = pickedVoice;
-    const explicit = pickedVoice ? guessGender(pickedVoice.name) === wanted : false;
-    utterance.pitch = explicit ? 1.0 : this.female ? FEMALE_PITCH : MALE_PITCH;
-    utterance.rate = 0.85;
+    const loadVoicesAndSpeak = () => {
+      if (runToken !== this.token) return;
 
-    utterance.onend = () => {
-      if (runToken === this.token) onDone();
+      const voices = synth.getVoices();
+      const matching = voices.filter((v) => {
+        const vBase = v.lang.toLowerCase().split('-')[0];
+        return vBase === baseLang;
+      });
+
+      if (voices.length > 0 && matching.length === 0 && !this.warned.has(step.lang)) {
+        this.warned.add(step.lang);
+        this.onMissingVoice?.(step.lang);
+      }
+
+      const wanted = this.female ? 'female' : 'male';
+      const pickedVoice =
+        matching.find((v) => guessGender(v.name) === wanted) ||
+        matching.find((v) => guessGender(v.name) === 'unknown') ||
+        matching[0] ||
+        null;
+
+      const utterance = new SpeechSynthesisUtterance(step.text);
+      utterance.lang = pickedVoice?.lang || fullTag;
+      if (pickedVoice) utterance.voice = pickedVoice;
+      const explicit = pickedVoice ? guessGender(pickedVoice.name) === wanted : false;
+      utterance.pitch = explicit ? 1.0 : this.female ? FEMALE_PITCH : MALE_PITCH;
+      utterance.rate = 0.85;
+
+      utterance.onend = () => {
+        if (runToken === this.token) onDone();
+      };
+      utterance.onerror = () => {
+        if (runToken === this.token) onDone();
+      };
+
+      synth.speak(utterance);
     };
-    utterance.onerror = () => {
-      if (runToken === this.token) onDone();
-    };
 
-    synth.speak(utterance);
+    const voices = synth.getVoices();
+    if (voices.length > 0) {
+      loadVoicesAndSpeak();
+    } else {
+      let loaded = false;
+      const onVoices = () => {
+        if (loaded) return;
+        loaded = true;
+        synth.onvoiceschanged = null;
+        loadVoicesAndSpeak();
+      };
+      synth.onvoiceschanged = onVoices;
+      setTimeout(onVoices, 250);
+    }
   }
 
   public stop(): void {
