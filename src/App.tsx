@@ -29,6 +29,7 @@ import {
 import { trackUsage } from './lib/usageTracking';
 import {
   DailyNotificationBanner,
+  DictionaryScreen,
   HistoryScreen,
   IdiomScreen,
   LanguageScreen,
@@ -416,6 +417,14 @@ export default function App() {
               />
             )}
 
+            {tab === 'dictionary' && (
+              <DictionaryScreen
+                languageCode={store.language}
+                playing={playing}
+                speech={speech}
+              />
+            )}
+
             {tab === 'idiom' && (
               <IdiomScreen
                 languageCode={store.language}
@@ -463,7 +472,7 @@ export default function App() {
             aria-label="Primary navigation"
             className="fixed bottom-0 inset-x-0 z-40 bg-[#14112B]/95 backdrop-blur-lg border-t border-white/15 safe-bottom-nav shadow-2xl"
           >
-            <div className="max-w-xl mx-auto grid grid-cols-5 px-1 sm:px-2">
+            <div className="max-w-xl mx-auto grid grid-cols-6 px-1 sm:px-2">
               {NAV_TABS.map(({ id, label, Icon }) => {
                 const active = tab === id;
                 return (
@@ -471,10 +480,10 @@ export default function App() {
                     key={id}
                     type="button"
                     onClick={() => setTab(id)}
-                    className="flex flex-col items-center justify-center py-1 gap-1 text-[11px] sm:text-xs transition-colors touch-manipulation"
+                    className="flex flex-col items-center justify-center py-1 gap-1 text-[10px] sm:text-xs transition-colors touch-manipulation"
                   >
                     <span
-                      className={`px-3 py-1 rounded-full transition-colors ${
+                      className={`px-2 sm:px-3 py-1 rounded-full transition-colors ${
                         active ? 'bg-[#7C5CFF]/60 text-white shadow-md' : 'text-white/60 hover:text-white/80'
                       }`}
                     >

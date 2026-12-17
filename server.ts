@@ -18,20 +18,24 @@ const app = express();
 app.use(express.json({ limit: '64kb' }));
 
 app.post('/api/translate', async (req: Request, res: Response) => {
-  const body = req.body as { text?: unknown; target?: unknown };
+  const body = req.body as { text?: unknown; target?: unknown; source?: unknown };
   const text = typeof body?.text === 'string' ? body.text.trim() : '';
   const target = typeof body?.target === 'string' ? body.target.trim().toLowerCase() : '';
+  const source =
+    typeof body?.source === 'string' && body.source.trim()
+      ? body.source.trim().toLowerCase()
+      : 'en';
 
   if (!text || text.length > 1000) {
     res.status(400).json({ error: 'Text must be between 1 and 1000 characters.' });
     return;
   }
-  if (!isSupportedTargetLang(target)) {
-    res.status(400).json({ error: 'Unsupported target language code.' });
+  if (!isSupportedTargetLang(target) || (source !== 'auto' && !isSupportedTargetLang(source))) {
+    res.status(400).json({ error: 'Unsupported language code.' });
     return;
   }
 
-  const translated = await translateText(text, target);
+  const translated = await translateText(text, target, source);
   if (!translated) {
     res.status(500).json({ error: 'Translation unavailable. Check internet connection and try again.' });
     return;

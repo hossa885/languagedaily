@@ -88,7 +88,7 @@ function scoreVoiceCandidate(
   return score;
 }
 
-function toFullLangTag(lang: string): string {
+export function toFullLangTag(lang: string): string {
   const base = (lang || 'en').trim().toLowerCase().split('-')[0];
   const map: Record<string, string> = {
     en: 'en-US',

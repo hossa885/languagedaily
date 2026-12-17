@@ -8,6 +8,7 @@ import {
   MessageSquareQuote,
   Mic,
   Play,
+  Search,
   Sparkles,
   Square,
   Volume2,
@@ -29,6 +30,7 @@ import { bundledIdiomTranslation, idiomForDate, type IdiomRecord } from '../data
 import {
   isBackendApiDisabled,
   todayIsoDate,
+  translatePairWithFallback,
   translateWithFallback,
   type Lesson,
 } from '../data/dailyWord';
@@ -105,11 +107,13 @@ function TranslationRow({
   word,
   sentence,
   sentence2,
+  onSpeak,
 }: {
   code: string;
   word: string;
   sentence: string;
   sentence2?: string;
+  onSpeak?: () => void;
 }) {
   const isRtl = code.toUpperCase() === 'AR';
   return (
@@ -123,13 +127,25 @@ function TranslationRow({
         className={`min-w-0 flex-1 space-y-0.5 ${isRtl ? 'text-right' : ''}`}
       >
         <div className="text-base font-semibold text-white">{word}</div>
-        <div className="text-sm text-white/80">
-          {sentence2 ? `1. ${sentence}` : sentence}
-        </div>
+        {sentence && (
+          <div className="text-sm text-white/80">
+            {sentence2 ? `1. ${sentence}` : sentence}
+          </div>
+        )}
         {sentence2 && (
           <div className="text-sm text-white/75">2. {sentence2}</div>
         )}
       </div>
+      {onSpeak && (
+        <button
+          type="button"
+          onClick={onSpeak}
+          aria-label={`Listen in ${code}`}
+          className="p-2 rounded-xl bg-white/5 hover:bg-white/15 text-white/75 hover:text-white transition-colors shrink-0"
+        >
+          <Volume2 className="w-4 h-4" />
+        </button>
+      )}
     </div>
   );
 }
@@ -1539,8 +1555,307 @@ export function HistoryScreen({
   );
 }
 
+// ------------------------------------------------------------------ DictionaryScreen
+
+interface DictionaryEntry {
+  word: string;
+  lang: string;
+  en: string;
+  ar: string;
+  createdAt: number;
+}
+
+const DICTIONARY_STORAGE_KEY = 'linguadaily_dictionary_v1';
+const MAX_DICTIONARY_ENTRIES = 30;
+
+function loadDictionaryHistory(): DictionaryEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(DICTIONARY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is DictionaryEntry =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as DictionaryEntry).word === 'string' &&
+        typeof (item as DictionaryEntry).lang === 'string' &&
+        typeof (item as DictionaryEntry).en === 'string' &&
+        typeof (item as DictionaryEntry).ar === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveDictionaryHistory(entries: DictionaryEntry[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      DICTIONARY_STORAGE_KEY,
+      JSON.stringify(entries.slice(0, MAX_DICTIONARY_ENTRIES)),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function DictionaryScreen({
+  languageCode,
+  playing,
+  speech,
+}: {
+  languageCode: string;
+  playing: boolean;
+  speech: WebSpeechEngine;
+}) {
+  const normalizedLang = (languageCode || 'en').trim().toLowerCase().split('-')[0];
+  const langName = languageNameOf(normalizedLang);
+  const isRtlInput = normalizedLang === 'ar';
+
+  const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [current, setCurrent] = useState<DictionaryEntry | null>(null);
+  const [history, setHistory] = useState<DictionaryEntry[]>(() =>
+    loadDictionaryHistory(),
+  );
+
+  useEffect(() => {
+    setQuery('');
+    setErrorMsg(null);
+    setCurrent(null);
+  }, [normalizedLang]);
+
+  const langHistory = useMemo(
+    () => history.filter((item) => item.lang === normalizedLang),
+    [history, normalizedLang],
+  );
+
+  const handleLookup = async (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed) return;
+
+    setLoading(true);
+    setErrorMsg(null);
+
+    const [enResult, arResult] = await Promise.all([
+      normalizedLang === 'en'
+        ? Promise.resolve(trimmed)
+        : translatePairWithFallback(trimmed, normalizedLang, 'en'),
+      normalizedLang === 'ar'
+        ? Promise.resolve(trimmed)
+        : translatePairWithFallback(trimmed, normalizedLang, 'ar'),
+    ]);
+
+    setLoading(false);
+
+    if (!enResult || !arResult) {
+      setErrorMsg(
+        'Could not translate this word to English and Arabic. Check your internet connection and try again.',
+      );
+      return;
+    }
+
+    const nextEntry: DictionaryEntry = {
+      word: trimmed,
+      lang: normalizedLang,
+      en: enResult,
+      ar: arResult,
+      createdAt: Date.now(),
+    };
+    setCurrent(nextEntry);
+    setHistory((prev) => {
+      const filtered = prev.filter(
+        (item) =>
+          !(
+            item.lang === normalizedLang &&
+            item.word.toLowerCase() === trimmed.toLowerCase()
+          ),
+      );
+      const updated = [nextEntry, ...filtered].slice(0, MAX_DICTIONARY_ENTRIES);
+      saveDictionaryHistory(updated);
+      return updated;
+    });
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-3xl font-bold text-white">Dictionary</h1>
+        <p className="text-sm text-white/65">
+          {langName} → English &amp; Arabic with pronunciation
+        </p>
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleLookup(query);
+        }}
+        className="flex gap-2"
+      >
+        <div className="relative flex-1 min-w-0">
+          <input
+            type="text"
+            dir={isRtlInput ? 'rtl' : undefined}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={`Enter a ${langName} word...`}
+            aria-label={`Search ${langName} word`}
+            className="w-full pl-4 pr-9 py-3 rounded-2xl bg-white/10 border border-white/25 text-white text-sm placeholder:text-white/45 focus:outline-none focus:border-[#5CE1C6]"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear word"
+              onClick={() => setQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-white/55 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+        <button
+          type="submit"
+          disabled={!query.trim() || loading}
+          className="px-4 py-3 rounded-2xl bg-[#7C5CFF] hover:bg-[#6D4DF0] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+        >
+          <Search className="w-4 h-4" />
+          <span>Look up</span>
+        </button>
+      </form>
+
+      {loading && (
+        <div className="py-10 flex justify-center">
+          <div className="w-7 h-7 rounded-full border-2 border-[#5CE1C6] border-t-transparent animate-spin" />
+        </div>
+      )}
+
+      {errorMsg && (
+        <GlassCard>
+          <p className="text-sm text-white/90">{errorMsg}</p>
+        </GlassCard>
+      )}
+
+      {!loading && current && (
+        <>
+          <div
+            className="rounded-[30px] p-7 shadow-xl"
+            style={{
+              background:
+                'linear-gradient(135deg, #7C5CFF 0%, #B04FD6 55%, #FF6FA5 100%)',
+            }}
+          >
+            <div className="text-xs tracking-[0.18em] uppercase text-white/80 font-semibold">
+              {langName}
+            </div>
+            <div
+              dir={isRtlInput ? 'rtl' : undefined}
+              lang={isRtlInput ? 'ar' : undefined}
+              className={`mt-3 text-3xl sm:text-4xl font-extrabold text-white leading-tight break-words ${
+                isRtlInput ? 'text-right' : ''
+              }`}
+            >
+              {current.word}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (playing) speech.stop();
+                else speech.play([{ text: current.word, lang: normalizedLang }], false);
+              }}
+              className="mt-5 w-full py-3 rounded-2xl bg-white/20 hover:bg-white/25 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              {playing ? (
+                <>
+                  <Square className="w-4 h-4" />
+                  <span>Stop</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-4 h-4" />
+                  <span>Pronounce in {langName}</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <GlassCard>
+            <h2 className="text-base font-bold text-[#FFC857] mb-2">
+              Translations
+            </h2>
+            <TranslationRow
+              code="EN"
+              word={current.en}
+              sentence=""
+              onSpeak={() => speech.play([{ text: current.en, lang: 'en' }], false)}
+            />
+            <TranslationRow
+              code="AR"
+              word={current.ar}
+              sentence=""
+              onSpeak={() => speech.play([{ text: current.ar, lang: 'ar' }], false)}
+            />
+          </GlassCard>
+        </>
+      )}
+
+      {langHistory.length > 0 && (
+        <div className="space-y-3">
+          <h2 className="text-sm font-bold text-[#FFC857]">
+            Recent {langName} words
+          </h2>
+          {langHistory.map((item) => (
+            <GlassCard
+              key={`${item.lang}-${item.word}`}
+              onClick={() => {
+                setQuery(item.word);
+                setCurrent(item);
+                setErrorMsg(null);
+              }}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div
+                    dir={isRtlInput ? 'rtl' : undefined}
+                    className={`text-lg font-bold text-white break-words ${
+                      isRtlInput ? 'text-right' : ''
+                    }`}
+                  >
+                    {item.word}
+                  </div>
+                  <div className="text-xs text-white/80 mt-1">
+                    EN: {item.en}
+                  </div>
+                  <div dir="rtl" lang="ar" className="text-xs text-[#5CE1C6]/90 mt-0.5 text-right">
+                    AR: {item.ar}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label={`Pronounce ${item.word}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    speech.play([{ text: item.word, lang: normalizedLang }], false);
+                  }}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white shrink-0"
+                >
+                  <Volume2 className="w-4 h-4" />
+                </button>
+              </div>
+            </GlassCard>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export const NAV_TABS = [
   { id: 'today', label: 'Today', Icon: Sparkles },
+  { id: 'dictionary', label: 'Dictionary', Icon: Search },
   { id: 'idiom', label: 'Idiom', Icon: MessageSquareQuote },
   { id: 'speak', label: 'Speak', Icon: Mic },
   { id: 'more', label: 'More', Icon: BookOpen },

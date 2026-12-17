@@ -211,13 +211,19 @@ async function fetchTextWithTimeout(url: string): Promise<string | null> {
   }
 }
 
+export interface TranslationDetailed {
+  translation: string;
+  detectedLang?: string;
+}
+
 async function translateGoogleClient(
-  english: string,
+  text: string,
   target: string,
-): Promise<string | null> {
-  const q = encodeURIComponent(english);
+  source = 'en',
+): Promise<TranslationDetailed | null> {
+  const q = encodeURIComponent(text);
   const body = await fetchTextWithTimeout(
-    `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(target)}&dt=t&q=${q}`,
+    `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(source)}&tl=${encodeURIComponent(target)}&dt=t&q=${q}`,
   );
   if (!body) return null;
   try {
@@ -230,18 +236,27 @@ async function translateGoogleClient(
       }
     }
     const trimmed = out.trim();
-    return trimmed ? decodeHtmlEntities(trimmed) : null;
+    if (!trimmed) return null;
+    const detected =
+      typeof json[2] === 'string' && json[2].trim()
+        ? json[2].trim().toLowerCase().split('-')[0]
+        : undefined;
+    return {
+      translation: decodeHtmlEntities(trimmed),
+      detectedLang: detected,
+    };
   } catch {
     return null;
   }
 }
 
 async function translateMyMemoryClient(
-  english: string,
+  text: string,
   target: string,
+  source = 'en',
 ): Promise<string | null> {
-  const q = encodeURIComponent(english);
-  const pair = encodeURIComponent(`en|${target}`);
+  const q = encodeURIComponent(text);
+  const pair = encodeURIComponent(`${source}|${target}`);
   const body = await fetchTextWithTimeout(
     `https://api.mymemory.translated.net/get?q=${q}&langpair=${pair}`,
   );
@@ -252,42 +267,60 @@ async function translateMyMemoryClient(
       responseData?: { translatedText?: string };
     };
     if (json.responseStatus !== 200) return null;
-    const text = json.responseData?.translatedText?.trim() || '';
-    if (!text || text.toUpperCase().startsWith('MYMEMORY WARNING')) return null;
-    return decodeHtmlEntities(text);
+    const translated = json.responseData?.translatedText?.trim() || '';
+    if (!translated || translated.toUpperCase().startsWith('MYMEMORY WARNING')) {
+      return null;
+    }
+    return decodeHtmlEntities(translated);
   } catch {
     return null;
   }
 }
 
-export async function translateWithFallback(
-  english: string,
+export async function translatePairDetailed(
+  text: string,
+  source: string,
   target: string,
-): Promise<string | null> {
-  if (target === 'en') return english;
+): Promise<TranslationDetailed | null> {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
 
-  const bundled = bundledTranslation(english, target);
-  if (bundled) return bundled;
+  const rawSrc = (source || 'en').trim().toLowerCase();
+  const src = rawSrc === 'auto' ? 'auto' : rawSrc.split('-')[0];
+  const tgt = (target || 'en').trim().toLowerCase().split('-')[0];
+  if (src === tgt) return { translation: trimmed, detectedLang: src };
+
+  if (src === 'en') {
+    const bundled = bundledTranslation(trimmed, tgt);
+    if (bundled) return { translation: bundled, detectedLang: 'en' };
+  }
 
   ensureTranslationCacheLoaded();
-  const cacheKey = `${target}|${english}`;
-  const mem = clientTranslationCache.get(cacheKey);
-  if (mem) return mem;
+  const cacheKey = src === 'en' ? `${tgt}|${trimmed}` : `${src}->${tgt}|${trimmed}`;
+  if (src !== 'auto') {
+    const mem = clientTranslationCache.get(cacheKey);
+    if (mem) return { translation: mem, detectedLang: src };
+  }
 
   if (!backendApiDisabled) {
     try {
       const resp = await fetch('/api/translate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: english, target }),
+        body: JSON.stringify({ text: trimmed, source: src, target: tgt }),
       });
       if (resp.status === 404 || resp.status === 405) {
         backendApiDisabled = true;
       } else if (resp.ok) {
         const data = (await resp.json()) as { translation?: string };
         if (data.translation) {
-          saveTranslationCacheEntry(cacheKey, data.translation);
-          return data.translation;
+          if (src !== 'auto') {
+            saveTranslationCacheEntry(cacheKey, data.translation);
+          }
+          return {
+            translation: data.translation,
+            detectedLang: src === 'auto' ? undefined : src,
+          };
         }
       }
     } catch {
@@ -295,15 +328,39 @@ export async function translateWithFallback(
     }
   }
 
-  const direct =
-    (await translateGoogleClient(english, target)) ??
-    (await translateMyMemoryClient(english, target));
-  if (direct) {
-    saveTranslationCacheEntry(cacheKey, direct);
-    return direct;
+  const googleRes = await translateGoogleClient(trimmed, tgt, src);
+  if (googleRes) {
+    if (src !== 'auto') {
+      saveTranslationCacheEntry(cacheKey, googleRes.translation);
+    }
+    return googleRes;
+  }
+
+  if (src !== 'auto') {
+    const myMemoryRes = await translateMyMemoryClient(trimmed, tgt, src);
+    if (myMemoryRes) {
+      saveTranslationCacheEntry(cacheKey, myMemoryRes);
+      return { translation: myMemoryRes, detectedLang: src };
+    }
   }
 
   return null;
+}
+
+export async function translatePairWithFallback(
+  text: string,
+  source: string,
+  target: string,
+): Promise<string | null> {
+  const res = await translatePairDetailed(text, source, target);
+  return res ? res.translation : null;
+}
+
+export async function translateWithFallback(
+  english: string,
+  target: string,
+): Promise<string | null> {
+  return translatePairWithFallback(english, 'en', target);
 }
 
 export interface SecondSentencePayload {

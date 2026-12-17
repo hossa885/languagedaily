@@ -106,10 +106,14 @@ async function fetchWithTimeout(url: string): Promise<string> {
   }
 }
 
-async function translateMyMemory(english: string, target: string): Promise<string | null> {
+async function translateMyMemory(
+  text: string,
+  target: string,
+  source = 'en',
+): Promise<string | null> {
   try {
-    const q = encodeURIComponent(english);
-    const pair = encodeURIComponent(`en|${target}`);
+    const q = encodeURIComponent(text);
+    const pair = encodeURIComponent(`${source}|${target}`);
     const body = await fetchWithTimeout(
       `https://api.mymemory.translated.net/get?q=${q}&langpair=${pair}`,
     );
@@ -118,19 +122,23 @@ async function translateMyMemory(english: string, target: string): Promise<strin
       responseData?: { translatedText?: string };
     };
     if (json.responseStatus !== 200) return null;
-    const text = json.responseData?.translatedText?.trim() || '';
-    if (!text || text.toUpperCase().startsWith('MYMEMORY WARNING')) return null;
-    return decodeHtmlEntities(text);
+    const translated = json.responseData?.translatedText?.trim() || '';
+    if (!translated || translated.toUpperCase().startsWith('MYMEMORY WARNING')) return null;
+    return decodeHtmlEntities(translated);
   } catch {
     return null;
   }
 }
 
-async function translateGoogle(english: string, target: string): Promise<string | null> {
+async function translateGoogle(
+  text: string,
+  target: string,
+  source = 'en',
+): Promise<string | null> {
   try {
-    const q = encodeURIComponent(english);
+    const q = encodeURIComponent(text);
     const body = await fetchWithTimeout(
-      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(target)}&dt=t&q=${q}`,
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(source)}&tl=${encodeURIComponent(target)}&dt=t&q=${q}`,
     );
     const json = JSON.parse(body) as unknown[];
     const parts = Array.isArray(json[0]) ? json[0] : [];
@@ -147,18 +155,26 @@ async function translateGoogle(english: string, target: string): Promise<string 
   }
 }
 
-async function translateWithGemini(english: string, target: string): Promise<string | null> {
+async function translateWithGemini(
+  text: string,
+  target: string,
+  source = 'en',
+): Promise<string | null> {
   const ai = getGeminiClient();
   if (!ai) return null;
 
   const targetName = LANGUAGE_NAMES[target] || target;
+  const sourceClause =
+    source === 'auto'
+      ? 'Detect the source language of the following text and translate it'
+      : `Translate the following ${LANGUAGE_NAMES[source] || source} (${source}) text`;
   try {
     const response = await ai.models.generateContent({
       model: 'gemini-2.5-flash',
-      contents: `Translate the following English text into ${targetName} (${target}). Return only the translated text with no quotes, explanation, or extra commentary:\n\n${english}`,
+      contents: `${sourceClause} into ${targetName} (${target}). Return only the translated text with no quotes, explanation, or extra commentary:\n\n${text}`,
     });
-    const text = response.text?.trim() || '';
-    return text || null;
+    const out = response.text?.trim() || '';
+    return out || null;
   } catch {
     return null;
   }
@@ -178,20 +194,22 @@ function storeCache(key: string, value: string): void {
 }
 
 export async function translateText(
-  english: string,
+  text: string,
   target: string,
+  source = 'en',
 ): Promise<string | null> {
-  if (target === 'en') return english;
+  if (target === source) return text;
   if (!isSupportedTargetLang(target)) return null;
+  if (source !== 'auto' && !isSupportedTargetLang(source)) return null;
 
-  const key = `${target}|${english}`;
+  const key = `${source}|${target}|${text}`;
   const cached = cache.get(key);
   if (cached) return cached;
 
   const result =
-    (await translateWithGemini(english, target)) ??
-    (await translateGoogle(english, target)) ??
-    (await translateMyMemory(english, target));
+    (await translateWithGemini(text, target, source)) ??
+    (await translateGoogle(text, target, source)) ??
+    (source !== 'auto' ? await translateMyMemory(text, target, source) : null);
 
   if (result) {
     storeCache(key, result);
