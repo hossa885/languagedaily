@@ -78,7 +78,7 @@ function toFullLangTag(lang: string): string {
 
 function getGoogleTtsUrl(text: string, lang: string): string {
   const base = (lang || 'en').trim().toLowerCase().split('-')[0];
-  const q = encodeURIComponent(text.trim());
+  const q = encodeURIComponent(text.slice(0, 100).trim());
   return `https://translate.google.com/translate_tts?ie=UTF-8&q=${q}&tl=${base}&client=tw-ob`;
 }
 
@@ -125,7 +125,20 @@ export class WebSpeechEngine {
     this.warned.clear();
     this.isPlaying = true;
     this.onPlaying(true);
-    void this.runStep(0, this.token);
+
+    // Warm up / unstick SpeechSynthesis synchronously on user gesture click
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      } catch {
+        // Ignore
+      }
+    }
+
+    this.runStep(0, this.token);
   }
 
   private cacheKey(step: SpeechStep, female: boolean): string {
@@ -191,11 +204,11 @@ export class WebSpeechEngine {
     return task;
   }
 
-  private async runStep(index: number, runToken: number): Promise<void> {
+  private runStep(index: number, runToken: number): void {
     if (runToken !== this.token) return;
     if (index >= this.steps.length) {
       if (this.loop) {
-        void this.runStep(0, runToken);
+        this.runStep(0, runToken);
       } else {
         this.isPlaying = false;
         this.onPlaying(false);
@@ -204,72 +217,72 @@ export class WebSpeechEngine {
     }
 
     const step = this.steps[index];
-    const female = this.female;
 
     const scheduleNext = () => {
       if (runToken !== this.token) return;
       const delay = index + 1 >= this.steps.length ? 1400 : 350;
       this.timer = window.setTimeout(() => {
         if (runToken === this.token) {
-          void this.runStep(index + 1, runToken);
+          this.runStep(index + 1, runToken);
         }
       }, delay);
     };
 
-    const playAudioUrl = (url: string): Promise<boolean> => {
-      return new Promise((resolve) => {
-        const audio = new Audio(url);
-        this.audioEl = audio;
-        let finished = false;
+    // Try Web Speech API first (instant, synchronous & native)
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      this.speakBrowserFallback(step, runToken, scheduleNext);
+      return;
+    }
 
-        audio.onended = () => {
-          if (this.audioEl === audio) this.audioEl = null;
-          if (!finished) {
-            finished = true;
-            scheduleNext();
-            resolve(true);
-          }
-        };
+    // Fallback to server/Google audio
+    void (async () => {
+      const dataUrl = await this.fetchNaturalAudio(step, this.female);
+      if (runToken !== this.token) return;
 
-        audio.onerror = () => {
-          if (this.audioEl === audio) this.audioEl = null;
-          if (!finished) {
-            finished = true;
-            resolve(false);
-          }
-        };
+      const playAudioUrl = (url: string): Promise<boolean> => {
+        return new Promise((resolve) => {
+          const audio = new Audio(url);
+          this.audioEl = audio;
+          let finished = false;
 
-        audio
-          .play()
-          .then(() => {
-            // Started successfully
-          })
-          .catch(() => {
+          audio.onended = () => {
+            if (this.audioEl === audio) this.audioEl = null;
+            if (!finished) {
+              finished = true;
+              scheduleNext();
+              resolve(true);
+            }
+          };
+
+          audio.onerror = () => {
             if (this.audioEl === audio) this.audioEl = null;
             if (!finished) {
               finished = true;
               resolve(false);
             }
-          });
-      });
-    };
+          };
 
-    // 1. Try server TTS endpoint /api/tts
-    const dataUrl = await this.fetchNaturalAudio(step, female);
-    if (runToken !== this.token) return;
+          audio
+            .play()
+            .then(() => {})
+            .catch(() => {
+              if (this.audioEl === audio) this.audioEl = null;
+              if (!finished) {
+                finished = true;
+                resolve(false);
+              }
+            });
+        });
+      };
 
-    if (dataUrl) {
-      const ok = await playAudioUrl(dataUrl);
-      if (ok || runToken !== this.token) return;
-    }
+      if (dataUrl) {
+        const ok = await playAudioUrl(dataUrl);
+        if (ok || runToken !== this.token) return;
+      }
 
-    // 2. Try direct Google TTS audio stream
-    const googleUrl = getGoogleTtsUrl(step.text, step.lang);
-    const googleOk = await playAudioUrl(googleUrl);
-    if (googleOk || runToken !== this.token) return;
-
-    // 3. Fallback to Web Speech API (speechSynthesis)
-    this.speakBrowserFallback(step, runToken, scheduleNext);
+      const googleUrl = getGoogleTtsUrl(step.text, step.lang);
+      await playAudioUrl(googleUrl);
+    })();
   }
 
   private speakBrowserFallback(
@@ -321,16 +334,25 @@ export class WebSpeechEngine {
       if (pickedVoice) utterance.voice = pickedVoice;
       const explicit = pickedVoice ? guessGender(pickedVoice.name) === wanted : false;
       utterance.pitch = explicit ? 1.0 : this.female ? FEMALE_PITCH : MALE_PITCH;
-      utterance.rate = 0.85;
+      utterance.rate = 0.88;
 
-      utterance.onend = () => {
-        if (runToken === this.token) onDone();
-      };
-      utterance.onerror = () => {
-        if (runToken === this.token) onDone();
+      let finished = false;
+      const finish = () => {
+        if (!finished) {
+          finished = true;
+          if (runToken === this.token) onDone();
+        }
       };
 
-      synth.speak(utterance);
+      utterance.onend = finish;
+      utterance.onerror = finish;
+
+      try {
+        synth.speak(utterance);
+        if (synth.paused) synth.resume();
+      } catch {
+        finish();
+      }
     };
 
     const voices = synth.getVoices();
@@ -345,7 +367,7 @@ export class WebSpeechEngine {
         loadVoicesAndSpeak();
       };
       synth.onvoiceschanged = onVoices;
-      setTimeout(onVoices, 250);
+      setTimeout(onVoices, 150);
     }
   }
 
@@ -364,7 +386,11 @@ export class WebSpeechEngine {
       this.audioEl = null;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
     }
     this.onPlaying(false);
   }

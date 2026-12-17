@@ -219,12 +219,8 @@ export async function fetchSecondSentence(params: {
     targetLang === 'en'
       ? Promise.resolve(fallbackEn2)
       : translateWithFallback(fallbackEn2, targetLang),
-    targetLang === 'de'
-      ? Promise.resolve(null)
-      : translateWithFallback(fallbackEn2, 'de'),
-    targetLang === 'ar'
-      ? Promise.resolve(null)
-      : translateWithFallback(fallbackEn2, 'ar'),
+    translateWithFallback(fallbackEn2, 'de'),
+    translateWithFallback(fallbackEn2, 'ar'),
   ]);
 
   return {

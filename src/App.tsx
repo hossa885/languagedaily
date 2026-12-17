@@ -225,6 +225,16 @@ export default function App() {
           }),
         ]);
 
+      let deS2 = code === 'de' ? second.targetSentence2 : second.deSentence2;
+      let arS2 = code === 'ar' ? second.targetSentence2 : second.arSentence2;
+
+      if (!deS2 && second.enSentence2) {
+        deS2 = (await translateWithFallback(second.enSentence2, 'de')) || '';
+      }
+      if (!arS2 && second.enSentence2) {
+        arS2 = (await translateWithFallback(second.enSentence2, 'ar')) || '';
+      }
+
       const built: Lesson = {
         id,
         lang: code,
@@ -237,12 +247,10 @@ export default function App() {
         enSentence2: second.enSentence2,
         deWord,
         deSentence,
-        deSentence2:
-          code === 'de' ? second.targetSentence2 : second.deSentence2,
+        deSentence2: deS2 || (code === 'de' ? second.targetSentence2 : ''),
         arWord,
         arSentence,
-        arSentence2:
-          code === 'ar' ? second.targetSentence2 : second.arSentence2,
+        arSentence2: arS2 || (code === 'ar' ? second.targetSentence2 : ''),
         level: currentStore.level,
         register: effectiveRegister(entry, currentStore.register),
       };
@@ -311,12 +319,18 @@ export default function App() {
     setNotifPermission(res);
   };
 
-  const handleTestNotification = () => {
+  const handleTestNotification = async () => {
+    let perm = notifPermission;
+    if (perm !== 'granted' && perm !== 'unsupported') {
+      perm = await requestBrowserNotificationPermission();
+      setNotifPermission(perm);
+    }
     const hour = new Date().getHours();
     const slot = hour < 14 ? 'morning' : 'evening';
     const payload = buildNotificationPayload(slot, `test-${Date.now()}`);
     setActiveNotification(payload);
-    dispatchBrowserNotification(payload);
+    await dispatchBrowserNotification(payload);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleRecordIdiom = useCallback((record: IdiomRecord) => {

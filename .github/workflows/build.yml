@@ -1,4 +1,4 @@
-name: Build and Generate APK
+name: Build, Generate APK and Deploy Web Page
 
 on:
   push:
@@ -7,6 +7,15 @@ on:
       - main
       - '*'
   workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: 'pages'
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -55,8 +64,19 @@ jobs:
           name: LinguaDaily-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload Web Build Artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
         with:
-          name: LinguaDaily-Web
           path: dist/
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -477,12 +477,10 @@ export function TodayScreen({
           </div>
           <button
             type="button"
-            onClick={() =>
-              onUpdateNotifPrefs({
-                ...notifPrefs,
-                enabled: !notifPrefs.enabled,
-              })
-            }
+            onClick={() => {
+              const next = { ...notifPrefs, enabled: !notifPrefs.enabled };
+              onUpdateNotifPrefs(next);
+            }}
             className={`px-3 py-1 rounded-xl text-xs font-semibold shrink-0 transition-colors ${
               notifPrefs.enabled
                 ? 'bg-[#5CE1C6] text-[#14112B]'
@@ -539,9 +537,9 @@ export function TodayScreen({
           <button
             type="button"
             onClick={onTestNotification}
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-xs font-medium text-white transition-colors"
+            className="px-3.5 py-2 rounded-xl bg-[#5CE1C6]/20 hover:bg-[#5CE1C6]/30 border border-[#5CE1C6]/40 text-xs font-semibold text-[#5CE1C6] transition-colors"
           >
-            Notifikation testen
+            Notifikation testen 🔔
           </button>
         </div>
       </GlassCard>

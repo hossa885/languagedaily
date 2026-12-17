@@ -140,9 +140,15 @@ export async function requestBrowserNotificationPermission(): Promise<
   }
 }
 
-export function dispatchBrowserNotification(payload: InAppNotification): void {
-  if (typeof window === 'undefined' || !('Notification' in window)) return;
-  if (window.Notification.permission !== 'granted') return;
+export async function dispatchBrowserNotification(
+  payload: InAppNotification,
+): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  let perm = window.Notification.permission;
+  if (perm === 'default') {
+    perm = await requestBrowserNotificationPermission();
+  }
+  if (perm !== 'granted') return false;
   try {
     const n = new window.Notification(payload.title, {
       body: payload.body,
@@ -156,8 +162,10 @@ export function dispatchBrowserNotification(payload: InAppNotification): void {
       }
       n.close();
     };
+    return true;
   } catch {
     // Some Android WebViews disallow window.Notification constructor without SW;
     // the in-app banner still displays reliably.
+    return false;
   }
 }
