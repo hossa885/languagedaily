@@ -144,7 +144,7 @@ export async function dispatchBrowserNotification(
   payload: InAppNotification,
 ): Promise<boolean> {
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
-  let perm = window.Notification.permission;
+  let perm: NotificationPermission | 'unsupported' = window.Notification.permission;
   if (perm === 'default') {
     perm = await requestBrowserNotificationPermission();
   }
