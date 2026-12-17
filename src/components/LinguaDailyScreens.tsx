@@ -27,6 +27,7 @@ import {
 import { poolForLevel, textForRegister } from '../data/catalog';
 import { bundledIdiomTranslation, idiomForDate, type IdiomRecord } from '../data/idioms';
 import {
+  isBackendApiDisabled,
   todayIsoDate,
   translateWithFallback,
   type Lesson,
@@ -685,29 +686,31 @@ export function IdiomScreen({
     setStates(initial);
 
     pendingLangs.forEach(async (lang) => {
-      try {
-        const resp = await fetch('/api/idiom-translate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            text: idiom.text,
-            meaning: idiom.meaning,
-            target: lang,
-          }),
-        });
-        if (resp.ok) {
-          const data = (await resp.json()) as { text?: string; meaning?: string };
-          if (!cancelled && data.text && data.meaning) {
-            setStates((prev) => ({
-              ...prev,
-              [lang]: { status: 'ok', text: data.text!, meaning: data.meaning! },
-            }));
-            return;
+      if (!isBackendApiDisabled()) {
+        try {
+          const resp = await fetch('/api/idiom-translate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              text: idiom.text,
+              meaning: idiom.meaning,
+              target: lang,
+            }),
+          });
+          if (resp.ok) {
+            const data = (await resp.json()) as { text?: string; meaning?: string };
+            if (!cancelled && data.text && data.meaning) {
+              setStates((prev) => ({
+                ...prev,
+                [lang]: { status: 'ok', text: data.text!, meaning: data.meaning! },
+              }));
+              return;
+            }
           }
+        } catch {
+          // Fall through to translateWithFallback below
         }
-      } catch {
-        // Fall through to translateWithFallback below
       }
 
       try {
