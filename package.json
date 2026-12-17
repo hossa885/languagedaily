@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor-community/text-to-speech": "^5.1.0",
     "@capacitor/core": "^6.0.0",
     "@firebase/eslint-plugin-security-rules": "*",
     "@google/genai": "*",

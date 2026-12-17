@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { TextToSpeech } from '@capacitor-community/text-to-speech';
+
 export interface SpeechStep {
   text: string;
   lang: string;
@@ -92,6 +95,7 @@ export class WebSpeechEngine {
   private clipCache = new Map<string, string>();
   private inFlight = new Map<string, Promise<string | null>>();
   private ttsCooldownUntil = 0;
+  private supportedNativeLangs: string[] | null = null;
   private onPlaying: (playing: boolean) => void;
   private onMissingVoice?: (lang: string) => void;
   private warned = new Set<string>();
@@ -126,8 +130,12 @@ export class WebSpeechEngine {
     this.isPlaying = true;
     this.onPlaying(true);
 
-    // Warm up / unstick SpeechSynthesis synchronously on user gesture click
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    // Warm up / unstick SpeechSynthesis synchronously on user gesture click (web only)
+    if (
+      !Capacitor.isNativePlatform() &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window
+    ) {
       try {
         window.speechSynthesis.cancel();
         if (window.speechSynthesis.paused) {
@@ -228,61 +236,141 @@ export class WebSpeechEngine {
       }, delay);
     };
 
-    // Try Web Speech API first (instant, synchronous & native)
+    // Use native Android/iOS TTS in Capacitor apps (Android WebView lacks Web Speech API)
+    if (Capacitor.isNativePlatform()) {
+      this.speakNative(step, runToken, scheduleNext);
+      return;
+    }
+
+    // Try Web Speech API first on web browsers (instant, synchronous & native)
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.speakBrowserFallback(step, runToken, scheduleNext);
       return;
     }
 
-    // Fallback to server/Google audio
+    void this.playFallbackAudio(step, runToken, scheduleNext);
+  }
+
+  private async resolveNativeLang(lang: string): Promise<string> {
+    const fullTag = toFullLangTag(lang);
+    const base = (lang || 'en').trim().toLowerCase().split('-')[0];
+    try {
+      const exact = await TextToSpeech.isLanguageSupported({ lang: fullTag });
+      if (exact.supported) return fullTag;
+
+      if (!this.supportedNativeLangs) {
+        const res = await TextToSpeech.getSupportedLanguages();
+        this.supportedNativeLangs = res.languages || [];
+      }
+      const match = this.supportedNativeLangs.find((tag) => {
+        const lower = tag.toLowerCase();
+        return lower === base || lower.startsWith(`${base}-`);
+      });
+      if (match) return match;
+
+      const baseCheck = await TextToSpeech.isLanguageSupported({ lang: base });
+      if (baseCheck.supported) return base;
+    } catch {
+      // Ignore probe failure and fall back to fullTag
+    }
+    return fullTag;
+  }
+
+  private speakNative(
+    step: SpeechStep,
+    runToken: number,
+    onDone: () => void,
+  ): void {
     void (async () => {
-      const dataUrl = await this.fetchNaturalAudio(step, this.female);
+      const targetLang = await this.resolveNativeLang(step.lang);
       if (runToken !== this.token) return;
 
-      const playAudioUrl = (url: string): Promise<boolean> => {
-        return new Promise((resolve) => {
-          const audio = new Audio(url);
-          this.audioEl = audio;
-          let finished = false;
-
-          audio.onended = () => {
-            if (this.audioEl === audio) this.audioEl = null;
-            if (!finished) {
-              finished = true;
-              scheduleNext();
-              resolve(true);
-            }
-          };
-
-          audio.onerror = () => {
-            if (this.audioEl === audio) this.audioEl = null;
-            if (!finished) {
-              finished = true;
-              resolve(false);
-            }
-          };
-
-          audio
-            .play()
-            .then(() => {})
-            .catch(() => {
-              if (this.audioEl === audio) this.audioEl = null;
-              if (!finished) {
-                finished = true;
-                resolve(false);
-              }
-            });
+      const attemptSpeak = async () => {
+        await TextToSpeech.speak({
+          text: step.text,
+          lang: targetLang,
+          rate: 0.88,
+          pitch: this.female ? FEMALE_PITCH : MALE_PITCH,
+          volume: 1.0,
         });
       };
 
-      if (dataUrl) {
-        const ok = await playAudioUrl(dataUrl);
-        if (ok || runToken !== this.token) return;
+      try {
+        await attemptSpeak();
+        if (runToken === this.token) onDone();
+        return;
+      } catch (err) {
+        if (runToken !== this.token) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.toLowerCase().includes('not yet initialized')) {
+          await new Promise((r) => window.setTimeout(r, 350));
+          if (runToken !== this.token) return;
+          try {
+            await attemptSpeak();
+            if (runToken === this.token) onDone();
+            return;
+          } catch {
+            if (runToken !== this.token) return;
+          }
+        }
       }
 
-      const googleUrl = getGoogleTtsUrl(step.text, step.lang);
-      await playAudioUrl(googleUrl);
+      const playedFallback = await this.playFallbackAudio(step, runToken, onDone);
+      if (!playedFallback && runToken === this.token && !this.warned.has(step.lang)) {
+        this.warned.add(step.lang);
+        this.onMissingVoice?.(step.lang);
+      }
     })();
+  }
+
+  private playAudioUrl(url: string, runToken: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const audio = new Audio(url);
+      this.audioEl = audio;
+      let finished = false;
+
+      const finish = (ok: boolean) => {
+        if (this.audioEl === audio) this.audioEl = null;
+        if (!finished) {
+          finished = true;
+          resolve(ok && runToken === this.token);
+        }
+      };
+
+      audio.onended = () => finish(true);
+      audio.onerror = () => finish(false);
+
+      audio
+        .play()
+        .then(() => {})
+        .catch(() => finish(false));
+    });
+  }
+
+  private async playFallbackAudio(
+    step: SpeechStep,
+    runToken: number,
+    onDone: () => void,
+  ): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) {
+      const dataUrl = await this.fetchNaturalAudio(step, this.female);
+      if (runToken !== this.token) return false;
+      if (dataUrl) {
+        const ok = await this.playAudioUrl(dataUrl, runToken);
+        if (ok) {
+          onDone();
+          return true;
+        }
+        if (runToken !== this.token) return false;
+      }
+    }
+
+    const googleUrl = getGoogleTtsUrl(step.text, step.lang);
+    const ok = await this.playAudioUrl(googleUrl, runToken);
+    if (runToken === this.token) {
+      onDone();
+    }
+    return ok;
   }
 
   private speakBrowserFallback(
@@ -384,6 +472,9 @@ export class WebSpeechEngine {
       this.audioEl.pause();
       this.audioEl.currentTime = 0;
       this.audioEl = null;
+    }
+    if (Capacitor.isNativePlatform()) {
+      void TextToSpeech.stop().catch(() => {});
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
