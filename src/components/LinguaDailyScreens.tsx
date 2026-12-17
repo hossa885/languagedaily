@@ -33,7 +33,14 @@ import {
   type Lesson,
 } from '../data/dailyWord';
 import { evaluatePronunciation, type PronunciationResult } from '../lib/pronunciation';
-import { getSpeechRecognitionCtor, type SpeechStep, type WebSpeechEngine } from '../lib/speech';
+import {
+  getSpeechRecognitionCtor,
+  hasGeminiTtsKey,
+  loadGeminiTtsKey,
+  saveGeminiTtsKey,
+  type SpeechStep,
+  type WebSpeechEngine,
+} from '../lib/speech';
 import { trackUsage } from '../lib/usageTracking';
 import { UsageTrackingPanel } from './UsageTrackingPanel';
 
@@ -105,11 +112,13 @@ function TranslationRow({
   word,
   sentence,
   sentence2,
+  onSpeak,
 }: {
   code: string;
   word: string;
   sentence: string;
   sentence2?: string;
+  onSpeak?: () => void;
 }) {
   const isRtl = code.toUpperCase() === 'AR';
   return (
@@ -130,6 +139,16 @@ function TranslationRow({
           <div className="text-sm text-white/75">2. {sentence2}</div>
         )}
       </div>
+      {onSpeak && (
+        <button
+          type="button"
+          onClick={onSpeak}
+          aria-label={`Listen in ${code}`}
+          className="p-2 rounded-xl bg-white/5 hover:bg-white/15 text-white/75 hover:text-white transition-colors shrink-0"
+        >
+          <Volume2 className="w-4 h-4" />
+        </button>
+      )}
     </div>
   );
 }
@@ -267,31 +286,12 @@ function joinSpeechParts(...parts: Array<string | undefined>): string {
 }
 
 function lessonSteps(lesson: Lesson): SpeechStep[] {
-  const steps: SpeechStep[] = [
+  return [
     {
       text: joinSpeechParts(lesson.word, lesson.sentence, lesson.sentence2),
       lang: lesson.lang,
     },
   ];
-  if (lesson.lang !== 'en') {
-    steps.push({
-      text: joinSpeechParts(lesson.enWord, lesson.enSentence, lesson.enSentence2),
-      lang: 'en',
-    });
-  }
-  if (lesson.lang !== 'de' && lesson.deWord) {
-    steps.push({
-      text: joinSpeechParts(lesson.deWord, lesson.deSentence, lesson.deSentence2),
-      lang: 'de',
-    });
-  }
-  if (lesson.lang !== 'ar' && lesson.arWord) {
-    steps.push({
-      text: joinSpeechParts(lesson.arWord, lesson.arSentence, lesson.arSentence2),
-      lang: 'ar',
-    });
-  }
-  return steps;
 }
 
 export function TodayScreen({
@@ -329,6 +329,10 @@ export function TodayScreen({
   onRequestNotifPermission: () => void;
   onTestNotification: () => void;
 }) {
+  const [showVoiceKeyBox, setShowVoiceKeyBox] = useState(false);
+  const [voiceKeyInput, setVoiceKeyInput] = useState(() => loadGeminiTtsKey());
+  const [hasKey, setHasKey] = useState(() => hasGeminiTtsKey());
+
   return (
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-4">
@@ -346,7 +350,7 @@ export function TodayScreen({
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {[
           { isFemale: true, label: 'Female voice' },
           { isFemale: false, label: 'Male voice' },
@@ -364,7 +368,51 @@ export function TodayScreen({
             {item.label}
           </button>
         ))}
+        {isBackendApiDisabled() && (
+          <button
+            type="button"
+            onClick={() => {
+              setVoiceKeyInput(loadGeminiTtsKey());
+              setShowVoiceKeyBox((v) => !v);
+            }}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
+              hasKey
+                ? 'bg-[#5CE1C6]/15 border-[#5CE1C6]/60 text-[#5CE1C6]'
+                : 'bg-white/5 border-white/20 text-white/80 hover:bg-white/10'
+            }`}
+          >
+            {hasKey ? 'Menschliche Stimme aktiv' : 'Menschliche Stimme (API Key)'}
+          </button>
+        )}
       </div>
+
+      {showVoiceKeyBox && isBackendApiDisabled() && (
+        <GlassCard>
+          <p className="text-xs text-white/80 mb-2">
+            Für echte menschliche Stimmen (Female &amp; Male) direkt auf diesem Gerät deinen Gemini API Key speichern (bleibt nur lokal im Gerät):
+          </p>
+          <div className="flex gap-2">
+            <input
+              type="password"
+              value={voiceKeyInput}
+              onChange={(e) => setVoiceKeyInput(e.target.value)}
+              placeholder="Gemini API Key..."
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#1E164B] border border-white/25 text-white text-xs focus:outline-none focus:border-[#5CE1C6]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                saveGeminiTtsKey(voiceKeyInput);
+                setHasKey(hasGeminiTtsKey());
+                setShowVoiceKeyBox(false);
+              }}
+              className="px-3.5 py-2 rounded-xl bg-[#7C5CFF] text-xs font-semibold text-white shrink-0"
+            >
+              Speichern
+            </button>
+          </div>
+        </GlassCard>
+      )}
 
       {loading && !lesson ? (
         <div className="py-16 flex justify-center">
@@ -433,6 +481,21 @@ export function TodayScreen({
               word={lesson.enWord}
               sentence={lesson.enSentence}
               sentence2={lesson.enSentence2}
+              onSpeak={() =>
+                speech.play(
+                  [
+                    {
+                      text: joinSpeechParts(
+                        lesson.enWord,
+                        lesson.enSentence,
+                        lesson.enSentence2,
+                      ),
+                      lang: 'en',
+                    },
+                  ],
+                  false,
+                )
+              }
             />
             {lesson.deWord && (
               <TranslationRow
@@ -440,6 +503,21 @@ export function TodayScreen({
                 word={lesson.deWord}
                 sentence={lesson.deSentence}
                 sentence2={lesson.deSentence2}
+                onSpeak={() =>
+                  speech.play(
+                    [
+                      {
+                        text: joinSpeechParts(
+                          lesson.deWord,
+                          lesson.deSentence,
+                          lesson.deSentence2,
+                        ),
+                        lang: 'de',
+                      },
+                    ],
+                    false,
+                  )
+                }
               />
             )}
             {lesson.arWord && (
@@ -448,6 +526,21 @@ export function TodayScreen({
                 word={lesson.arWord}
                 sentence={lesson.arSentence}
                 sentence2={lesson.arSentence2}
+                onSpeak={() =>
+                  speech.play(
+                    [
+                      {
+                        text: joinSpeechParts(
+                          lesson.arWord,
+                          lesson.arSentence,
+                          lesson.arSentence2,
+                        ),
+                        lang: 'ar',
+                      },
+                    ],
+                    false,
+                  )
+                }
               />
             )}
           </GlassCard>
@@ -797,15 +890,6 @@ export function IdiomScreen({
       lang: normalizedLang,
     });
   }
-  for (const lang of translationLangs.filter((l) => l !== normalizedLang)) {
-    const t = textFor(lang);
-    if (t) {
-      playSteps.push({
-        text: joinSpeechParts(t.text, t.meaning),
-        lang,
-      });
-    }
-  }
 
   const groupedHistory = useMemo(() => {
     const map = new Map<string, IdiomRecord[]>();
@@ -866,17 +950,17 @@ export function IdiomScreen({
                           speech.stop();
                           return;
                         }
-                        const steps: SpeechStep[] = [];
-                        if (r.lang !== 'en') {
-                          steps.push({
-                            text: joinSpeechParts(r.tText, r.tMeaning),
-                            lang: r.lang,
-                          });
-                        }
-                        steps.push({
-                          text: joinSpeechParts(r.text, r.meaning),
-                          lang: 'en',
-                        });
+                        const steps: SpeechStep[] = [
+                          r.lang !== 'en'
+                            ? {
+                                text: joinSpeechParts(r.tText, r.tMeaning),
+                                lang: r.lang,
+                              }
+                            : {
+                                text: joinSpeechParts(r.text, r.meaning),
+                                lang: 'en',
+                              },
+                        ];
                         speech.play(steps, false);
                       }}
                     >
@@ -992,6 +1076,12 @@ export function IdiomScreen({
                     code={lang.toUpperCase()}
                     word={t.text}
                     sentence={t.meaning}
+                    onSpeak={() =>
+                      speech.play(
+                        [{ text: joinSpeechParts(t.text, t.meaning), lang }],
+                        false,
+                      )
+                    }
                   />
                 );
               }
@@ -1437,7 +1527,6 @@ function SentenceCard({
           const steps: SpeechStep[] = [
             { text: joinSpeechParts(state.word, state.sentence), lang: code },
           ];
-          if (code !== 'en') steps.push({ text: sentence, lang: 'en' });
           speech.play(steps, false);
         } else if (state.status === 'failed') {
           setAttempt((a) => a + 1);

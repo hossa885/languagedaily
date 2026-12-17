@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
+import { languageNameOf } from '../data/languages';
 
 export interface SpeechStep {
   text: string;
@@ -110,9 +111,70 @@ function toFullLangTag(lang: string): string {
   return map[base] || `${base}-${base.toUpperCase()}`;
 }
 
-function getGoogleTtsUrl(text: string, lang: string): string {
+const GEMINI_TTS_KEY_STORAGE = 'linguadaily_gemini_tts_key_v1';
+const GEMINI_TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const;
+const SILENT_WAV_DATA_URL =
+  'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';
+
+export function loadGeminiTtsKey(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (window.localStorage.getItem(GEMINI_TTS_KEY_STORAGE) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveGeminiTtsKey(apiKey: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const trimmed = apiKey.trim();
+    if (trimmed) {
+      window.localStorage.setItem(GEMINI_TTS_KEY_STORAGE, trimmed);
+    } else {
+      window.localStorage.removeItem(GEMINI_TTS_KEY_STORAGE);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function hasGeminiTtsKey(): boolean {
+  return loadGeminiTtsKey().length > 0;
+}
+
+function splitSpeechChunks(text: string, maxLen = 170): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+
+  const chunks: string[] = [];
+  let rest = clean;
+  while (rest.length > maxLen) {
+    const slice = rest.slice(0, maxLen);
+    let cut = Math.max(
+      slice.lastIndexOf('. '),
+      slice.lastIndexOf('! '),
+      slice.lastIndexOf('? '),
+      slice.lastIndexOf('؟ '),
+      slice.lastIndexOf('。'),
+      slice.lastIndexOf(', '),
+    );
+    if (cut < maxLen * 0.4) {
+      cut = slice.lastIndexOf(' ');
+    }
+    if (cut <= 0) cut = maxLen;
+    else cut += 1;
+    chunks.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks.filter(Boolean);
+}
+
+function getGoogleTtsUrl(chunk: string, lang: string): string {
   const base = (lang || 'en').trim().toLowerCase().split('-')[0];
-  const q = encodeURIComponent(text.slice(0, 100).trim());
+  const q = encodeURIComponent(chunk.slice(0, 200).trim());
   return `https://translate.google.com/translate_tts?ie=UTF-8&q=${q}&tl=${base}&client=tw-ob`;
 }
 
@@ -122,11 +184,12 @@ export class WebSpeechEngine {
   private loop = false;
   private timer: number | null = null;
   private audioEl: HTMLAudioElement | null = null;
+  private sharedAudio: HTMLAudioElement | null = null;
   private isPlaying = false;
   private clipCache = new Map<string, string>();
   private inFlight = new Map<string, Promise<string | null>>();
   private ttsCooldownUntil = 0;
-  private apiUnavailable = false;
+  private apiUnavailable = Capacitor.isNativePlatform();
   private supportedNativeLangs: string[] | null = null;
   private nativeVoices: Array<{
     index: number;
@@ -168,6 +231,9 @@ export class WebSpeechEngine {
     this.isPlaying = true;
     this.onPlaying(true);
 
+    // Unlock persistent HTMLAudioElement synchronously on user gesture for async TTS playback
+    this.unlockAudio();
+
     // Warm up / unstick SpeechSynthesis synchronously on user gesture click (web only)
     if (
       !Capacitor.isNativePlatform() &&
@@ -187,16 +253,115 @@ export class WebSpeechEngine {
     this.runStep(0, this.token);
   }
 
+  private unlockAudio(): void {
+    if (typeof Audio === 'undefined') return;
+    try {
+      if (!this.sharedAudio) {
+        this.sharedAudio = new Audio();
+      }
+      this.sharedAudio.muted = true;
+      this.sharedAudio.src = SILENT_WAV_DATA_URL;
+      const p = this.sharedAudio.play();
+      if (p) {
+        p.then(() => {
+          if (this.sharedAudio) this.sharedAudio.muted = false;
+        }).catch(() => {
+          if (this.sharedAudio) this.sharedAudio.muted = false;
+        });
+      } else {
+        this.sharedAudio.muted = false;
+      }
+    } catch {
+      // Ignore unlock failure
+    }
+  }
+
   private cacheKey(step: SpeechStep, female: boolean): string {
     return `${female ? 'F' : 'M'}|${step.lang}|${step.text}`;
+  }
+
+  private storeClip(key: string, dataUrl: string): void {
+    if (this.clipCache.size >= 150) {
+      const oldest = this.clipCache.keys().next().value;
+      if (oldest) this.clipCache.delete(oldest);
+    }
+    this.clipCache.set(key, dataUrl);
+  }
+
+  private async fetchDirectGeminiAudio(
+    step: SpeechStep,
+    female: boolean,
+    apiKey: string,
+  ): Promise<string | null> {
+    const baseLang = (step.lang || 'en').trim().toLowerCase().split('-')[0];
+    const langName = languageNameOf(baseLang) || baseLang;
+    const voiceName = female ? 'Kore' : 'Charon';
+
+    for (const model of GEMINI_TTS_MODELS) {
+      if (Date.now() < this.ttsCooldownUntil) return null;
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: step.text,
+                      speechMetadata: {
+                        style: `Natural, warm, authentic human native ${langName} speaker pronouncing clearly at a comfortable learning pace.`,
+                      },
+                    },
+                  ],
+                },
+              ],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName },
+                  },
+                },
+              },
+            }),
+          },
+        );
+        if (resp.status === 429) {
+          this.ttsCooldownUntil = Date.now() + 30_000;
+          continue;
+        }
+        if (!resp.ok) continue;
+        const json = (await resp.json()) as {
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{
+                inlineData?: { data?: string; mimeType?: string };
+              }>;
+            };
+          }>;
+        };
+        const inline = json.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+        if (!inline?.data) continue;
+        const mime = inline.mimeType || 'audio/wav';
+        return `data:${mime};base64,${inline.data}`;
+      } catch {
+        // Try next model
+      }
+    }
+    return null;
   }
 
   private async fetchNaturalAudio(
     step: SpeechStep,
     female: boolean,
   ): Promise<string | null> {
-    if (this.apiUnavailable) return null;
-
     const key = this.cacheKey(step, female);
     const cached = this.clipCache.get(key);
     if (cached) return cached;
@@ -212,42 +377,51 @@ export class WebSpeechEngine {
 
     const task = (async () => {
       try {
-        const resp = await fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: step.text,
-            lang: baseLang,
-            female,
-          }),
-        });
-        if (resp.status === 404 || resp.status === 405) {
-          this.apiUnavailable = true;
-          return null;
+        if (!this.apiUnavailable) {
+          try {
+            const resp = await fetch('/api/tts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: step.text,
+                lang: baseLang,
+                female,
+              }),
+            });
+            if (resp.status === 404 || resp.status === 405) {
+              this.apiUnavailable = true;
+            } else if (resp.status === 429) {
+              const errBody = (await resp.json().catch(() => ({}))) as {
+                retryAfterSeconds?: number;
+              };
+              const waitSec = Math.min(65, Math.max(5, errBody.retryAfterSeconds ?? 30));
+              this.ttsCooldownUntil = Date.now() + waitSec * 1000;
+              return null;
+            } else if (resp.ok) {
+              const data = (await resp.json()) as {
+                audioBase64?: string;
+                mimeType?: string;
+              };
+              if (data.audioBase64) {
+                const mime = data.mimeType || 'audio/wav';
+                const dataUrl = `data:${mime};base64,${data.audioBase64}`;
+                this.storeClip(key, dataUrl);
+                return dataUrl;
+              }
+            }
+          } catch {
+            // Fall through to direct Gemini TTS if configured
+          }
         }
-        if (resp.status === 429) {
-          const errBody = (await resp.json().catch(() => ({}))) as {
-            retryAfterSeconds?: number;
-          };
-          const waitSec = Math.min(65, Math.max(5, errBody.retryAfterSeconds ?? 30));
-          this.ttsCooldownUntil = Date.now() + waitSec * 1000;
-          return null;
+
+        const directKey = loadGeminiTtsKey();
+        if (directKey) {
+          const dataUrl = await this.fetchDirectGeminiAudio(step, female, directKey);
+          if (dataUrl) {
+            this.storeClip(key, dataUrl);
+            return dataUrl;
+          }
         }
-        if (!resp.ok) return null;
-        const data = (await resp.json()) as {
-          audioBase64?: string;
-          mimeType?: string;
-        };
-        if (!data.audioBase64) return null;
-        const mime = data.mimeType || 'audio/wav';
-        const dataUrl = `data:${mime};base64,${data.audioBase64}`;
-        if (this.clipCache.size >= 150) {
-          const oldest = this.clipCache.keys().next().value;
-          if (oldest) this.clipCache.delete(oldest);
-        }
-        this.clipCache.set(key, dataUrl);
-        return dataUrl;
-      } catch {
         return null;
       } finally {
         this.inFlight.delete(key);
@@ -282,13 +456,7 @@ export class WebSpeechEngine {
       }, delay);
     };
 
-    // Use native Android/iOS TTS in Capacitor apps (Android WebView lacks Web Speech API)
-    if (Capacitor.isNativePlatform()) {
-      this.speakNative(step, runToken, scheduleNext);
-      return;
-    }
-
-    // Prefer natural human Gemini TTS (/api/tts) on web when available; fall back to browser voices
+    // Prefer human Gemini TTS (/api/tts or user's Gemini key) on both Web and Android APK
     void (async () => {
       const nextStep = this.steps[index + 1];
       if (nextStep) {
@@ -307,25 +475,31 @@ export class WebSpeechEngine {
         if (runToken !== this.token) return;
       }
 
+      if (Capacitor.isNativePlatform()) {
+        await this.speakNative(step, runToken, scheduleNext);
+        return;
+      }
+
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         this.speakBrowserFallback(step, runToken, scheduleNext);
         return;
       }
 
-      const googleUrl = getGoogleTtsUrl(step.text, step.lang);
-      await this.playAudioUrl(googleUrl, runToken);
+      await this.playGoogleTtsChunks(step.text, step.lang, runToken);
       if (runToken === this.token) {
         scheduleNext();
       }
     })();
   }
 
-  private async resolveNativeLang(lang: string): Promise<string> {
+  private async resolveNativeLang(
+    lang: string,
+  ): Promise<{ lang: string; supported: boolean }> {
     const fullTag = toFullLangTag(lang);
     const base = (lang || 'en').trim().toLowerCase().split('-')[0];
     try {
       const exact = await TextToSpeech.isLanguageSupported({ lang: fullTag });
-      if (exact.supported) return fullTag;
+      if (exact.supported) return { lang: fullTag, supported: true };
 
       if (!this.supportedNativeLangs) {
         const res = await TextToSpeech.getSupportedLanguages();
@@ -337,14 +511,14 @@ export class WebSpeechEngine {
         const lower = tag.toLowerCase();
         return lower === base || lower.startsWith(`${base}-`);
       });
-      if (match) return match;
+      if (match) return { lang: match, supported: true };
 
       const baseCheck = await TextToSpeech.isLanguageSupported({ lang: base });
-      if (baseCheck.supported) return base;
+      if (baseCheck.supported) return { lang: base, supported: true };
     } catch {
-      // Ignore probe failure and fall back to fullTag
+      // Ignore probe failure
     }
-    return fullTag;
+    return { lang: fullTag, supported: false };
   }
 
   private async resolveNativeVoiceIndex(
@@ -387,22 +561,22 @@ export class WebSpeechEngine {
     }
   }
 
-  private speakNative(
+  private async speakNative(
     step: SpeechStep,
     runToken: number,
     onDone: () => void,
-  ): void {
-    void (async () => {
-      const targetLang = await this.resolveNativeLang(step.lang);
-      if (runToken !== this.token) return;
-      const picked = await this.resolveNativeVoiceIndex(step.lang, targetLang);
+  ): Promise<void> {
+    const resolved = await this.resolveNativeLang(step.lang);
+    if (runToken !== this.token) return;
+
+    if (resolved.supported) {
+      const picked = await this.resolveNativeVoiceIndex(step.lang, resolved.lang);
       if (runToken !== this.token) return;
 
-      // Keep pitch at 1.0 so Android's neural voice is not distorted into a robotic timbre.
       const attemptSpeak = async (voiceIndex?: number) => {
         await TextToSpeech.speak({
           text: step.text,
-          lang: targetLang,
+          lang: resolved.lang,
           rate: NATURAL_RATE,
           pitch: 1.0,
           volume: 1.0,
@@ -428,7 +602,6 @@ export class WebSpeechEngine {
             if (runToken !== this.token) return;
           }
         }
-        // If a selected network/specific voice failed (e.g. offline), retry with device default voice
         if (picked !== null) {
           try {
             await attemptSpeak(undefined);
@@ -439,22 +612,32 @@ export class WebSpeechEngine {
           }
         }
       }
+    }
 
-      const playedFallback = await this.playFallbackAudio(step, runToken, onDone);
-      if (!playedFallback && runToken === this.token && !this.warned.has(step.lang)) {
+    const played = await this.playGoogleTtsChunks(step.text, step.lang, runToken);
+    if (runToken === this.token) {
+      if (!played && !this.warned.has(step.lang)) {
         this.warned.add(step.lang);
         this.onMissingVoice?.(step.lang);
       }
-    })();
+      onDone();
+    }
   }
 
   private playAudioUrl(url: string, runToken: number): Promise<boolean> {
     return new Promise((resolve) => {
-      const audio = new Audio(url);
+      if (runToken !== this.token) {
+        resolve(false);
+        return;
+      }
+      const audio = this.sharedAudio ?? new Audio();
+      this.sharedAudio = audio;
       this.audioEl = audio;
       let finished = false;
 
       const finish = (ok: boolean) => {
+        audio.onended = null;
+        audio.onerror = null;
         if (this.audioEl === audio) this.audioEl = null;
         if (!finished) {
           finished = true;
@@ -465,24 +648,34 @@ export class WebSpeechEngine {
       audio.onended = () => finish(true);
       audio.onerror = () => finish(false);
 
-      audio
-        .play()
-        .then(() => {})
-        .catch(() => finish(false));
+      try {
+        audio.muted = false;
+        (audio as HTMLAudioElement & { referrerPolicy?: string }).referrerPolicy =
+          'no-referrer';
+        audio.src = url;
+        audio
+          .play()
+          .then(() => {})
+          .catch(() => finish(false));
+      } catch {
+        finish(false);
+      }
     });
   }
 
-  private async playFallbackAudio(
-    step: SpeechStep,
+  private async playGoogleTtsChunks(
+    text: string,
+    lang: string,
     runToken: number,
-    onDone: () => void,
   ): Promise<boolean> {
-    const googleUrl = getGoogleTtsUrl(step.text, step.lang);
-    const ok = await this.playAudioUrl(googleUrl, runToken);
-    if (runToken === this.token) {
-      onDone();
+    const chunks = splitSpeechChunks(text);
+    if (chunks.length === 0) return false;
+    for (const chunk of chunks) {
+      if (runToken !== this.token) return false;
+      const ok = await this.playAudioUrl(getGoogleTtsUrl(chunk, lang), runToken);
+      if (!ok) return false;
     }
-    return ok;
+    return true;
   }
 
   private speakBrowserFallback(
@@ -517,9 +710,18 @@ export class WebSpeechEngine {
         return vBase === baseLang;
       });
 
-      if (voices.length > 0 && matching.length === 0 && !this.warned.has(step.lang)) {
-        this.warned.add(step.lang);
-        this.onMissingVoice?.(step.lang);
+      if (voices.length > 0 && matching.length === 0) {
+        void (async () => {
+          const played = await this.playGoogleTtsChunks(step.text, step.lang, runToken);
+          if (runToken === this.token) {
+            if (!played && !this.warned.has(step.lang)) {
+              this.warned.add(step.lang);
+              this.onMissingVoice?.(step.lang);
+            }
+            onDone();
+          }
+        })();
+        return;
       }
 
       const wanted = this.female ? 'female' : 'male';
