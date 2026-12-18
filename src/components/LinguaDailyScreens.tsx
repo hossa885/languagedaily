@@ -37,7 +37,6 @@ import {
 import { evaluatePronunciation, type PronunciationResult } from '../lib/pronunciation';
 import { getSpeechRecognitionCtor, type SpeechStep, type WebSpeechEngine } from '../lib/speech';
 import { trackUsage } from '../lib/usageTracking';
-import { UsageTrackingPanel } from './UsageTrackingPanel';
 
 // ------------------------------------------------------------------ Shared UI
 
@@ -1488,68 +1487,40 @@ export function HistoryScreen({
   history: Lesson[];
   onOpen: (lesson: Lesson) => void;
 }) {
-  const [showTracking, setShowTracking] = useState(false);
-
   return (
     <div className="space-y-4">
-      <div className="flex gap-2">
-        {[
-          { tracking: false, label: 'History' },
-          { tracking: true, label: 'Nutzung' },
-        ].map((item) => (
-          <button
-            key={item.label}
-            type="button"
-            onClick={() => setShowTracking(item.tracking)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
-              showTracking === item.tracking
-                ? 'bg-[#7C5CFF] border-[#7C5CFF] text-white'
-                : 'bg-white/5 border-white/20 text-white/80 hover:bg-white/10'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div>
+        <h1 className="text-3xl font-bold text-white">History</h1>
+        <p className="text-sm text-white/65">
+          Words and sentences you have received
+        </p>
       </div>
 
-      {showTracking ? (
-        <UsageTrackingPanel />
+      {history.length === 0 ? (
+        <p className="text-sm text-white/70">
+          Nothing here yet. Your lessons will appear in this list.
+        </p>
       ) : (
-        <>
-          <div>
-            <h1 className="text-3xl font-bold text-white">History</h1>
-            <p className="text-sm text-white/65">
-              Words and sentences you have received
-            </p>
-          </div>
-
-          {history.length === 0 ? (
-            <p className="text-sm text-white/70">
-              Nothing here yet. Your lessons will appear in this list.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {history.map((l) => (
-                <GlassCard
-                  key={`${l.lang}-${l.enWord}-${l.level}-${l.register}`}
-                  onClick={() => onOpen(l)}
-                >
-                  <div className="text-[11px] tracking-widest uppercase text-[#FFC857] font-semibold">
-                    {l.langName}
-                  </div>
-                  <div className="text-xl font-bold text-white mt-0.5">{l.word}</div>
-                  <div className="text-sm text-white/85 mt-0.5">1. {l.sentence}</div>
-                  {l.sentence2 && (
-                    <div className="text-sm text-white/80 mt-0.5">2. {l.sentence2}</div>
-                  )}
-                  <div className="text-xs text-[#5CE1C6]/90 mt-1.5">
-                    {l.enWord} - {l.enSentence}
-                  </div>
-                </GlassCard>
-              ))}
-            </div>
-          )}
-        </>
+        <div className="space-y-3">
+          {history.map((l) => (
+            <GlassCard
+              key={`${l.lang}-${l.enWord}-${l.level}-${l.register}`}
+              onClick={() => onOpen(l)}
+            >
+              <div className="text-[11px] tracking-widest uppercase text-[#FFC857] font-semibold">
+                {l.langName}
+              </div>
+              <div className="text-xl font-bold text-white mt-0.5">{l.word}</div>
+              <div className="text-sm text-white/85 mt-0.5">1. {l.sentence}</div>
+              {l.sentence2 && (
+                <div className="text-sm text-white/80 mt-0.5">2. {l.sentence2}</div>
+              )}
+              <div className="text-xs text-[#5CE1C6]/90 mt-1.5">
+                {l.enWord} - {l.enSentence}
+              </div>
+            </GlassCard>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -1557,12 +1528,16 @@ export function HistoryScreen({
 
 // ------------------------------------------------------------------ DictionaryScreen
 
+type DictionaryDirection = 'to-en-ar' | 'from-ar';
+
 interface DictionaryEntry {
   word: string;
   lang: string;
   en: string;
   ar: string;
   createdAt: number;
+  direction?: DictionaryDirection;
+  translation?: string;
 }
 
 const DICTIONARY_STORAGE_KEY = 'linguadaily_dictionary_v1';
@@ -1612,25 +1587,36 @@ export function DictionaryScreen({
 }) {
   const normalizedLang = (languageCode || 'en').trim().toLowerCase().split('-')[0];
   const langName = languageNameOf(normalizedLang);
-  const isRtlInput = normalizedLang === 'ar';
+  const isSelectedArabic = normalizedLang === 'ar';
+  const langCodeLabel = normalizedLang.toUpperCase();
 
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [current, setCurrent] = useState<DictionaryEntry | null>(null);
+  const [direction, setDirection] = useState<DictionaryDirection>('to-en-ar');
   const [history, setHistory] = useState<DictionaryEntry[]>(() =>
     loadDictionaryHistory(),
   );
+
+  const isFromArabic = direction === 'from-ar' && !isSelectedArabic;
+  const inputIsRtl = isFromArabic || isSelectedArabic;
 
   useEffect(() => {
     setQuery('');
     setErrorMsg(null);
     setCurrent(null);
+    setDirection('to-en-ar');
   }, [normalizedLang]);
 
   const langHistory = useMemo(
-    () => history.filter((item) => item.lang === normalizedLang),
-    [history, normalizedLang],
+    () =>
+      history.filter(
+        (item) =>
+          item.lang === normalizedLang &&
+          (item.direction ?? 'to-en-ar') === direction,
+      ),
+    [history, normalizedLang, direction],
   );
 
   const handleLookup = async (rawText: string) => {
@@ -1639,6 +1625,47 @@ export function DictionaryScreen({
 
     setLoading(true);
     setErrorMsg(null);
+
+    if (isFromArabic) {
+      const translation = await translatePairWithFallback(
+        trimmed,
+        'ar',
+        normalizedLang,
+      );
+      setLoading(false);
+
+      if (!translation) {
+        setErrorMsg(
+          `Could not translate this Arabic word to ${langName}. Check your internet connection and try again.`,
+        );
+        return;
+      }
+
+      const nextEntry: DictionaryEntry = {
+        word: trimmed,
+        lang: normalizedLang,
+        en: '',
+        ar: trimmed,
+        translation,
+        direction: 'from-ar',
+        createdAt: Date.now(),
+      };
+      setCurrent(nextEntry);
+      setHistory((prev) => {
+        const filtered = prev.filter(
+          (item) =>
+            !(
+              item.lang === normalizedLang &&
+              (item.direction ?? 'to-en-ar') === 'from-ar' &&
+              item.word.toLowerCase() === trimmed.toLowerCase()
+            ),
+        );
+        const updated = [nextEntry, ...filtered].slice(0, MAX_DICTIONARY_ENTRIES);
+        saveDictionaryHistory(updated);
+        return updated;
+      });
+      return;
+    }
 
     const [enResult, arResult] = await Promise.all([
       normalizedLang === 'en'
@@ -1663,6 +1690,7 @@ export function DictionaryScreen({
       lang: normalizedLang,
       en: enResult,
       ar: arResult,
+      direction: 'to-en-ar',
       createdAt: Date.now(),
     };
     setCurrent(nextEntry);
@@ -1671,6 +1699,7 @@ export function DictionaryScreen({
         (item) =>
           !(
             item.lang === normalizedLang &&
+            (item.direction ?? 'to-en-ar') === 'to-en-ar' &&
             item.word.toLowerCase() === trimmed.toLowerCase()
           ),
       );
@@ -1685,9 +1714,40 @@ export function DictionaryScreen({
       <div>
         <h1 className="text-3xl font-bold text-white">Dictionary</h1>
         <p className="text-sm text-white/65">
-          {langName} → English &amp; Arabic with pronunciation
+          {isFromArabic
+            ? `Arabic → ${langName} with pronunciation`
+            : `${langName} → English & Arabic with pronunciation`}
         </p>
       </div>
+
+      {!isSelectedArabic && (
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              { value: 'to-en-ar' as const, label: `${langName} → EN & AR` },
+              { value: 'from-ar' as const, label: `Arabic → ${langName}` },
+            ]
+          ).map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              onClick={() => {
+                setDirection(item.value);
+                setQuery('');
+                setCurrent(null);
+                setErrorMsg(null);
+              }}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
+                direction === item.value
+                  ? 'bg-[#7C5CFF] border-[#7C5CFF] text-white'
+                  : 'bg-white/5 border-white/20 text-white/80 hover:bg-white/10'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <form
         onSubmit={(e) => {
@@ -1699,11 +1759,17 @@ export function DictionaryScreen({
         <div className="relative flex-1 min-w-0">
           <input
             type="text"
-            dir={isRtlInput ? 'rtl' : undefined}
+            dir={inputIsRtl ? 'rtl' : undefined}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Enter a ${langName} word...`}
-            aria-label={`Search ${langName} word`}
+            placeholder={
+              isFromArabic
+                ? 'Enter an Arabic word...'
+                : `Enter a ${langName} word...`
+            }
+            aria-label={
+              isFromArabic ? 'Search Arabic word' : `Search ${langName} word`
+            }
             className="w-full pl-4 pr-9 py-3 rounded-2xl bg-white/10 border border-white/25 text-white text-sm placeholder:text-white/45 focus:outline-none focus:border-[#5CE1C6]"
           />
           {query && (
@@ -1749,13 +1815,13 @@ export function DictionaryScreen({
             }}
           >
             <div className="text-xs tracking-[0.18em] uppercase text-white/80 font-semibold">
-              {langName}
+              {isFromArabic ? 'Arabic' : langName}
             </div>
             <div
-              dir={isRtlInput ? 'rtl' : undefined}
-              lang={isRtlInput ? 'ar' : undefined}
+              dir={inputIsRtl ? 'rtl' : undefined}
+              lang={inputIsRtl ? 'ar' : undefined}
               className={`mt-3 text-3xl sm:text-4xl font-extrabold text-white leading-tight break-words ${
-                isRtlInput ? 'text-right' : ''
+                inputIsRtl ? 'text-right' : ''
               }`}
             >
               {current.word}
@@ -1764,7 +1830,16 @@ export function DictionaryScreen({
               type="button"
               onClick={() => {
                 if (playing) speech.stop();
-                else speech.play([{ text: current.word, lang: normalizedLang }], false);
+                else
+                  speech.play(
+                    [
+                      {
+                        text: current.word,
+                        lang: isFromArabic ? 'ar' : normalizedLang,
+                      },
+                    ],
+                    false,
+                  );
               }}
               className="mt-5 w-full py-3 rounded-2xl bg-white/20 hover:bg-white/25 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors"
             >
@@ -1776,7 +1851,7 @@ export function DictionaryScreen({
               ) : (
                 <>
                   <Volume2 className="w-4 h-4" />
-                  <span>Pronounce in {langName}</span>
+                  <span>Pronounce in {isFromArabic ? 'Arabic' : langName}</span>
                 </>
               )}
             </button>
@@ -1786,18 +1861,34 @@ export function DictionaryScreen({
             <h2 className="text-base font-bold text-[#FFC857] mb-2">
               Translations
             </h2>
-            <TranslationRow
-              code="EN"
-              word={current.en}
-              sentence=""
-              onSpeak={() => speech.play([{ text: current.en, lang: 'en' }], false)}
-            />
-            <TranslationRow
-              code="AR"
-              word={current.ar}
-              sentence=""
-              onSpeak={() => speech.play([{ text: current.ar, lang: 'ar' }], false)}
-            />
+            {isFromArabic ? (
+              <TranslationRow
+                code={langCodeLabel}
+                word={current.translation || ''}
+                sentence=""
+                onSpeak={() =>
+                  speech.play(
+                    [{ text: current.translation || '', lang: normalizedLang }],
+                    false,
+                  )
+                }
+              />
+            ) : (
+              <>
+                <TranslationRow
+                  code="EN"
+                  word={current.en}
+                  sentence=""
+                  onSpeak={() => speech.play([{ text: current.en, lang: 'en' }], false)}
+                />
+                <TranslationRow
+                  code="AR"
+                  word={current.ar}
+                  sentence=""
+                  onSpeak={() => speech.play([{ text: current.ar, lang: 'ar' }], false)}
+                />
+              </>
+            )}
           </GlassCard>
         </>
       )}
@@ -1805,48 +1896,68 @@ export function DictionaryScreen({
       {langHistory.length > 0 && (
         <div className="space-y-3">
           <h2 className="text-sm font-bold text-[#FFC857]">
-            Recent {langName} words
+            Recent {isFromArabic ? 'Arabic' : langName} words
           </h2>
-          {langHistory.map((item) => (
-            <GlassCard
-              key={`${item.lang}-${item.word}`}
-              onClick={() => {
-                setQuery(item.word);
-                setCurrent(item);
-                setErrorMsg(null);
-              }}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div
-                    dir={isRtlInput ? 'rtl' : undefined}
-                    className={`text-lg font-bold text-white break-words ${
-                      isRtlInput ? 'text-right' : ''
-                    }`}
+          {langHistory.map((item) => {
+            const itemFromArabic = (item.direction ?? 'to-en-ar') === 'from-ar';
+            return (
+              <GlassCard
+                key={`${item.lang}-${item.direction ?? 'to-en-ar'}-${item.word}`}
+                onClick={() => {
+                  setQuery(item.word);
+                  setCurrent(item);
+                  setErrorMsg(null);
+                }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div
+                      dir={itemFromArabic || isSelectedArabic ? 'rtl' : undefined}
+                      lang={itemFromArabic ? 'ar' : undefined}
+                      className={`text-lg font-bold text-white break-words ${
+                        itemFromArabic || isSelectedArabic ? 'text-right' : ''
+                      }`}
+                    >
+                      {item.word}
+                    </div>
+                    {itemFromArabic ? (
+                      <div className="text-xs text-white/80 mt-1">
+                        {langCodeLabel}: {item.translation}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="text-xs text-white/80 mt-1">
+                          EN: {item.en}
+                        </div>
+                        <div dir="rtl" lang="ar" className="text-xs text-[#5CE1C6]/90 mt-0.5 text-right">
+                          AR: {item.ar}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Pronounce ${item.word}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      speech.play(
+                        [
+                          {
+                            text: item.word,
+                            lang: itemFromArabic ? 'ar' : normalizedLang,
+                          },
+                        ],
+                        false,
+                      );
+                    }}
+                    className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white shrink-0"
                   >
-                    {item.word}
-                  </div>
-                  <div className="text-xs text-white/80 mt-1">
-                    EN: {item.en}
-                  </div>
-                  <div dir="rtl" lang="ar" className="text-xs text-[#5CE1C6]/90 mt-0.5 text-right">
-                    AR: {item.ar}
-                  </div>
+                    <Volume2 className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  aria-label={`Pronounce ${item.word}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    speech.play([{ text: item.word, lang: normalizedLang }], false);
-                  }}
-                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white shrink-0"
-                >
-                  <Volume2 className="w-4 h-4" />
-                </button>
-              </div>
-            </GlassCard>
-          ))}
+              </GlassCard>
+            );
+          })}
         </div>
       )}
     </div>

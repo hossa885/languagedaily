@@ -1,22 +1,5 @@
-import {
-  collection,
-  doc,
-  getCountFromServer,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  type Timestamp,
-} from 'firebase/firestore';
-import {
-  ADMIN_EMAIL,
-  auth,
-  db,
-  handleFirestoreError,
-  OperationType,
-} from './firebase';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { db } from './firebase';
 
 export type UsageAction =
   | 'app_opened'
@@ -28,28 +11,6 @@ export type UsageAction =
   | 'more_opened';
 
 export type UsagePlatform = 'android_app' | 'mobile_web' | 'desktop_web';
-
-export interface UsageEventRecord {
-  id: string;
-  visitorId: string;
-  sessionId: string;
-  action: UsageAction;
-  language: string;
-  level: string;
-  platform: UsagePlatform;
-  createdAtMs: number;
-}
-
-export interface UsageSummary {
-  totalEvents: number;
-  recentEvents: UsageEventRecord[];
-  uniqueVisitorsRecent: number;
-  todayCount: number;
-  lastUsedMs: number | null;
-  actionCounts: Array<{ action: UsageAction; count: number }>;
-  languageCounts: Array<{ language: string; count: number }>;
-  platformCounts: Array<{ platform: UsagePlatform; count: number }>;
-}
 
 const VISITOR_KEY = 'linguadaily_visitor_id_v1';
 const VALID_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
@@ -113,6 +74,8 @@ function sanitizeLevel(level: string | null | undefined): string {
   return VALID_LEVELS.has(clean) ? clean : 'A1';
 }
 
+// Fire-and-forget anonymous usage tracking. Writes go straight to Firestore
+// without requiring any sign-in, consent dialog or user interaction.
 export async function trackUsage(
   action: UsageAction,
   opts: {
@@ -137,7 +100,6 @@ export async function trackUsage(
   }
 
   const eventId = randomId('evt');
-  const path = 'usage_events';
   const payload = {
     visitorId: getVisitorId(),
     sessionId,
@@ -149,94 +111,9 @@ export async function trackUsage(
   };
 
   try {
-    await setDoc(doc(db, path, eventId), payload);
+    await setDoc(doc(db, 'usage_events', eventId), payload);
   } catch (error) {
-    try {
-      handleFirestoreError(error, OperationType.CREATE, `${path}/${eventId}`);
-    } catch {
-      // Usage tracking must never disrupt the user's learning session.
-    }
-  }
-}
-
-export function isVerifiedAdmin(): boolean {
-  const u = auth.currentUser;
-  return Boolean(u && u.email === ADMIN_EMAIL && u.emailVerified);
-}
-
-export async function fetchUsageSummary(): Promise<UsageSummary> {
-  const path = 'usage_events';
-  if (!isVerifiedAdmin()) {
-    throw new Error('Admin authentication required.');
-  }
-
-  try {
-    const colRef = collection(db, path);
-    const [countSnap, listSnap] = await Promise.all([
-      getCountFromServer(colRef),
-      getDocs(query(colRef, orderBy('createdAt', 'desc'), limit(100))),
-    ]);
-
-    const recentEvents: UsageEventRecord[] = listSnap.docs.map((d) => {
-      const data = d.data() as {
-        visitorId?: string;
-        sessionId?: string;
-        action?: UsageAction;
-        language?: string;
-        level?: string;
-        platform?: UsagePlatform;
-        createdAt?: Timestamp;
-      };
-      const ts = data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now();
-      return {
-        id: d.id,
-        visitorId: data.visitorId || 'unknown',
-        sessionId: data.sessionId || 'unknown',
-        action: data.action || 'app_opened',
-        language: data.language || 'unset',
-        level: data.level || 'A1',
-        platform: data.platform || 'desktop_web',
-        createdAtMs: ts,
-      };
-    });
-
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-    const todayMs = startOfToday.getTime();
-
-    const visitors = new Set<string>();
-    const actionMap = new Map<UsageAction, number>();
-    const langMap = new Map<string, number>();
-    const platformMap = new Map<UsagePlatform, number>();
-    let todayCount = 0;
-
-    for (const ev of recentEvents) {
-      visitors.add(ev.visitorId);
-      if (ev.createdAtMs >= todayMs) todayCount++;
-      actionMap.set(ev.action, (actionMap.get(ev.action) ?? 0) + 1);
-      if (ev.language !== 'unset') {
-        langMap.set(ev.language, (langMap.get(ev.language) ?? 0) + 1);
-      }
-      platformMap.set(ev.platform, (platformMap.get(ev.platform) ?? 0) + 1);
-    }
-
-    return {
-      totalEvents: countSnap.data().count,
-      recentEvents,
-      uniqueVisitorsRecent: visitors.size,
-      todayCount,
-      lastUsedMs: recentEvents[0]?.createdAtMs ?? null,
-      actionCounts: Array.from(actionMap.entries())
-        .map(([action, count]) => ({ action, count }))
-        .sort((a, b) => b.count - a.count),
-      languageCounts: Array.from(langMap.entries())
-        .map(([language, count]) => ({ language, count }))
-        .sort((a, b) => b.count - a.count),
-      platformCounts: Array.from(platformMap.entries())
-        .map(([platform, count]) => ({ platform, count }))
-        .sort((a, b) => b.count - a.count),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    // Tracking must never disrupt the user's learning session.
+    console.warn('Usage tracking failed', error);
   }
 }
