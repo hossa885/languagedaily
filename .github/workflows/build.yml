@@ -52,6 +52,26 @@ jobs:
           npx cap copy android
           npx cap update android
 
+      - name: Configure Android notification permissions
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest_path = Path('android/app/src/main/AndroidManifest.xml')
+          text = manifest_path.read_text()
+          permissions = [
+              '<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />',
+          ]
+          missing = [p for p in permissions if p not in text]
+          if missing:
+              insert = '\n'.join('    ' + p for p in missing) + '\n\n'
+              marker = '    <application'
+              idx = text.find(marker)
+              if idx == -1:
+                  raise SystemExit('No <application> tag found in AndroidManifest.xml')
+              text = text[:idx] + insert + text[idx:]
+              manifest_path.write_text(text)
+          PY
+
       - name: Build Android APK
         run: |
           cd android

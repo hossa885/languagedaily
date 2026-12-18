@@ -18,11 +18,15 @@ import { WebSpeechEngine } from './lib/speech';
 import {
   browserNotificationPermission,
   buildNotificationPayload,
+  checkNotificationPermission,
   dispatchBrowserNotification,
+  dispatchTestNotification,
   getDueSlot,
+  isNativeApp,
   loadNotificationPrefs,
-  requestBrowserNotificationPermission,
+  requestNotificationPermission,
   saveNotificationPrefs,
+  syncNativeNotificationSchedule,
   type InAppNotification,
   type NotificationPrefs,
 } from './lib/notifications';
@@ -58,7 +62,7 @@ export default function App() {
   );
   const [notifPermission, setNotifPermission] = useState<
     NotificationPermission | 'unsupported'
-  >(() => browserNotificationPermission());
+  >(() => (isNativeApp() ? 'default' : browserNotificationPermission()));
   const [activeNotification, setActiveNotification] =
     useState<InAppNotification | null>(null);
 
@@ -142,7 +146,11 @@ export default function App() {
 
       const payload = buildNotificationPayload(due.slot, due.slotKey);
       setActiveNotification(payload);
-      dispatchBrowserNotification(payload);
+      // On native platforms the OS-scheduled local notifications are delivered
+      // independently; dispatching here would duplicate them.
+      if (!isNativeApp()) {
+        void dispatchBrowserNotification(payload);
+      }
     };
 
     checkDue();
@@ -159,6 +167,14 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [selectingLanguage, store.language, notifPrefs.enabled, notifPrefs.morningTime, notifPrefs.eveningTime]);
+
+  useEffect(() => {
+    void checkNotificationPermission().then(setNotifPermission);
+  }, []);
+
+  useEffect(() => {
+    void syncNativeNotificationSchedule(notifPrefs);
+  }, [notifPrefs, notifPermission]);
 
   const loadDailyLesson = useCallback(
     async (currentStore: StoredProfile, forceReload = false) => {
@@ -316,21 +332,27 @@ export default function App() {
   };
 
   const handleRequestNotifPermission = async () => {
-    const res = await requestBrowserNotificationPermission();
+    const res = await requestNotificationPermission();
     setNotifPermission(res);
+    if (res === 'granted') {
+      await syncNativeNotificationSchedule(loadNotificationPrefs());
+    }
   };
 
   const handleTestNotification = async () => {
     let perm = notifPermission;
     if (perm !== 'granted' && perm !== 'unsupported') {
-      perm = await requestBrowserNotificationPermission();
+      perm = await requestNotificationPermission();
       setNotifPermission(perm);
     }
     const hour = new Date().getHours();
     const slot = hour < 14 ? 'morning' : 'evening';
     const payload = buildNotificationPayload(slot, `test-${Date.now()}`);
     setActiveNotification(payload);
-    await dispatchBrowserNotification(payload);
+    await dispatchTestNotification(payload);
+    if (perm === 'granted') {
+      await syncNativeNotificationSchedule(loadNotificationPrefs());
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 

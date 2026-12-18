@@ -1,3 +1,6 @@
+import { Capacitor, type PermissionState } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
+
 export type NotificationSlot = 'morning' | 'evening';
 
 export interface NotificationPrefs {
@@ -17,6 +20,11 @@ export interface InAppNotification {
 
 const PREFS_KEY = 'linguadaily_notifications_v1';
 const MAX_DELIVERED_SLOTS = 60;
+
+// Stable ids so rescheduling replaces the previous native alarms instead of duplicating them.
+const NATIVE_MORNING_ID = 91001;
+const NATIVE_EVENING_ID = 91002;
+const NATIVE_TEST_ID = 91003;
 
 const DEFAULT_PREFS: NotificationPrefs = {
   enabled: true,
@@ -120,11 +128,54 @@ export function buildNotificationPayload(
   };
 }
 
+export function isNativeApp(): boolean {
+  return Capacitor.isNativePlatform();
+}
+
+function parseTime(timeHHMM: string): { hour: number; minute: number } {
+  const [h, m] = timeHHMM.split(':').map(Number);
+  return { hour: h || 0, minute: m || 0 };
+}
+
+function mapNativePermission(state: PermissionState): NotificationPermission | 'unsupported' {
+  if (state === 'granted') return 'granted';
+  if (state === 'denied') return 'denied';
+  return 'default';
+}
+
 export function browserNotificationPermission(): NotificationPermission | 'unsupported' {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
   return window.Notification.permission;
+}
+
+export async function checkNotificationPermission(): Promise<
+  NotificationPermission | 'unsupported'
+> {
+  if (isNativeApp()) {
+    try {
+      const status = await LocalNotifications.checkPermissions();
+      return mapNativePermission(status.display);
+    } catch {
+      return 'unsupported';
+    }
+  }
+  return browserNotificationPermission();
+}
+
+export async function requestNotificationPermission(): Promise<
+  NotificationPermission | 'unsupported'
+> {
+  if (isNativeApp()) {
+    try {
+      const status = await LocalNotifications.requestPermissions();
+      return mapNativePermission(status.display);
+    } catch {
+      return 'denied';
+    }
+  }
+  return requestBrowserNotificationPermission();
 }
 
 export async function requestBrowserNotificationPermission(): Promise<
@@ -138,6 +189,82 @@ export async function requestBrowserNotificationPermission(): Promise<
   } catch {
     return window.Notification.permission;
   }
+}
+
+export async function syncNativeNotificationSchedule(
+  prefs: NotificationPrefs,
+): Promise<void> {
+  if (!isNativeApp()) return;
+  try {
+    await LocalNotifications.cancel({
+      notifications: [{ id: NATIVE_MORNING_ID }, { id: NATIVE_EVENING_ID }],
+    });
+    if (!prefs.enabled) return;
+
+    const perm = await checkNotificationPermission();
+    if (perm !== 'granted') return;
+
+    const morning = buildNotificationPayload('morning', 'scheduled');
+    const evening = buildNotificationPayload('evening', 'scheduled');
+    const morningTime = parseTime(prefs.morningTime);
+    const eveningTime = parseTime(prefs.eveningTime);
+
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: NATIVE_MORNING_ID,
+          title: morning.title,
+          body: morning.body,
+          schedule: {
+            on: { hour: morningTime.hour, minute: morningTime.minute },
+            allowWhileIdle: true,
+          },
+          autoCancel: true,
+        },
+        {
+          id: NATIVE_EVENING_ID,
+          title: evening.title,
+          body: evening.body,
+          schedule: {
+            on: { hour: eveningTime.hour, minute: eveningTime.minute },
+            allowWhileIdle: true,
+          },
+          autoCancel: true,
+        },
+      ],
+    });
+  } catch (err) {
+    console.warn('Failed to schedule native notifications', err);
+  }
+}
+
+export async function dispatchTestNotification(payload: InAppNotification): Promise<boolean> {
+  if (isNativeApp()) {
+    try {
+      let perm = await checkNotificationPermission();
+      if (perm !== 'granted') {
+        perm = await requestNotificationPermission();
+      }
+      if (perm !== 'granted') return false;
+
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: NATIVE_TEST_ID,
+            title: payload.title,
+            body: payload.body,
+            schedule: { at: new Date(Date.now() + 1500), allowWhileIdle: true },
+            autoCancel: true,
+          },
+        ],
+      });
+      return true;
+    } catch (err) {
+      console.warn('Failed to send native test notification', err);
+      return false;
+    }
+  }
+  return dispatchBrowserNotification(payload);
 }
 
 export async function dispatchBrowserNotification(
