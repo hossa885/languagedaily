@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 import {
   Bell,
   BookOpen,
@@ -29,10 +31,12 @@ import { poolForLevel, textForRegister } from '../data/catalog';
 import { bundledIdiomTranslation, idiomForDate, type IdiomRecord } from '../data/idioms';
 import {
   isBackendApiDisabled,
+  lookupWiktionaryEntry,
   todayIsoDate,
   translatePairWithFallback,
   translateWithFallback,
   type Lesson,
+  type WiktionaryLookupResult,
 } from '../data/dailyWord';
 import { evaluatePronunciation, type PronunciationResult } from '../lib/pronunciation';
 import { getSpeechRecognitionCtor, type SpeechStep, type WebSpeechEngine } from '../lib/speech';
@@ -1086,6 +1090,76 @@ export function SpeakScreen({
       return;
     }
 
+    speech.stop();
+    setErrorMsg(null);
+    setResult(null);
+
+    if (Capacitor.isNativePlatform()) {
+      let cancelled = false;
+      const nativeRecognition = {
+        stop: () => {
+          cancelled = true;
+          void SpeechRecognition.stop();
+        },
+        abort: () => {
+          cancelled = true;
+          void SpeechRecognition.stop();
+        },
+      };
+      recognitionRef.current = nativeRecognition;
+      setListening(true);
+
+      void (async () => {
+        try {
+          const { available } = await SpeechRecognition.available();
+          if (cancelled) return;
+          if (!available) {
+            setErrorMsg(
+              'Speech recognition is not available on this device. You can use text check below.',
+            );
+            return;
+          }
+
+          const permission = await SpeechRecognition.requestPermissions();
+          if (cancelled) return;
+          if (permission.speechRecognition !== 'granted') {
+            setErrorMsg(
+              'Microphone and speech recognition permission are needed. Allow them in your device settings, or use text check below.',
+            );
+            return;
+          }
+
+          const { matches } = await SpeechRecognition.start({
+            language: lesson.lang,
+            maxResults: 5,
+            partialResults: false,
+          });
+          if (cancelled) return;
+          if (matches?.length) {
+            setResult(evaluatePronunciation(target, matches));
+            void trackUsage('speak_practiced', {
+              language: lesson.lang,
+              level: lesson.level,
+              cooldownMs: 15000,
+            });
+          } else {
+            setErrorMsg('No speech was detected. Try again or use text check below.');
+          }
+        } catch (error) {
+          const detail = error instanceof Error ? ` (${error.message})` : '';
+          setErrorMsg(
+            `Could not start native speech recognition${detail}. You can use text check below.`,
+          );
+        } finally {
+          if (recognitionRef.current === nativeRecognition) {
+            setListening(false);
+            recognitionRef.current = null;
+          }
+        }
+      })();
+      return;
+    }
+
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setErrorMsg(
@@ -1093,10 +1167,6 @@ export function SpeakScreen({
       );
       return;
     }
-
-    speech.stop();
-    setErrorMsg(null);
-    setResult(null);
 
     try {
       const rec = new Ctor();
@@ -1127,7 +1197,9 @@ export function SpeakScreen({
         setErrorMsg(
           ev.error === 'not-allowed'
             ? 'Microphone permission is needed to check your pronunciation.'
-            : `Speech recognition error (${ev.error}). Try again or use text check below.`,
+            : ev.error === 'service-not-allowed'
+              ? 'This browser cannot access its speech recognition service. Check microphone permissions, try Chrome, or use text check below.'
+              : `Speech recognition error (${ev.error}). Try again or use text check below.`,
         );
       };
 
@@ -1538,6 +1610,7 @@ interface DictionaryEntry {
   createdAt: number;
   direction?: DictionaryDirection;
   translation?: string;
+  dictionary?: WiktionaryLookupResult;
 }
 
 const DICTIONARY_STORAGE_KEY = 'linguadaily_dictionary_v1';
@@ -1627,11 +1700,10 @@ export function DictionaryScreen({
     setErrorMsg(null);
 
     if (isFromArabic) {
-      const translation = await translatePairWithFallback(
-        trimmed,
-        'ar',
-        normalizedLang,
-      );
+      const [translation, dictionary] = await Promise.all([
+        translatePairWithFallback(trimmed, 'ar', normalizedLang),
+        lookupWiktionaryEntry(trimmed, 'ar'),
+      ]);
       setLoading(false);
 
       if (!translation) {
@@ -1648,6 +1720,7 @@ export function DictionaryScreen({
         ar: trimmed,
         translation,
         direction: 'from-ar',
+        dictionary,
         createdAt: Date.now(),
       };
       setCurrent(nextEntry);
@@ -1667,13 +1740,14 @@ export function DictionaryScreen({
       return;
     }
 
-    const [enResult, arResult] = await Promise.all([
+    const [enResult, arResult, dictionary] = await Promise.all([
       normalizedLang === 'en'
         ? Promise.resolve(trimmed)
         : translatePairWithFallback(trimmed, normalizedLang, 'en'),
       normalizedLang === 'ar'
         ? Promise.resolve(trimmed)
         : translatePairWithFallback(trimmed, normalizedLang, 'ar'),
+      lookupWiktionaryEntry(trimmed, normalizedLang),
     ]);
 
     setLoading(false);
@@ -1691,6 +1765,7 @@ export function DictionaryScreen({
       en: enResult,
       ar: arResult,
       direction: 'to-en-ar',
+      dictionary,
       createdAt: Date.now(),
     };
     setCurrent(nextEntry);
@@ -1890,6 +1965,86 @@ export function DictionaryScreen({
               </>
             )}
           </GlassCard>
+
+          {current.dictionary && (
+            <GlassCard>
+              <h2 className="text-base font-bold text-[#FFC857] mb-3">
+                Dictionary definition
+              </h2>
+              {current.dictionary.status === 'found' ? (
+                <>
+                  <div className="space-y-4">
+                    {current.dictionary.senses.map((sense, index) => (
+                      <div key={`${sense.partOfSpeech}-${index}`}>
+                        {sense.partOfSpeech && (
+                          <div className="text-xs font-semibold uppercase tracking-wide text-[#5CE1C6] mb-1">
+                            {sense.partOfSpeech}
+                          </div>
+                        )}
+                        <p
+                          lang={normalizedLang}
+                          dir={inputIsRtl ? 'rtl' : undefined}
+                          className={`text-sm text-white/90 ${
+                            inputIsRtl ? 'text-right' : ''
+                          }`}
+                        >
+                          {sense.definition}
+                        </p>
+                        {sense.examples.length > 0 && (
+                          <div className="mt-2 space-y-1">
+                            {sense.examples.map((example, exampleIndex) => (
+                              <div
+                                key={`${index}-${exampleIndex}`}
+                                className="text-xs text-white/65"
+                              >
+                                <p
+                                  lang={normalizedLang}
+                                  dir={inputIsRtl ? 'rtl' : undefined}
+                                >
+                                  “{example.text}”
+                                </p>
+                                {example.translation && (
+                                  <p className="mt-0.5">{example.translation}</p>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-4 border-t border-white/10 pt-3 text-xs text-white/55">
+                    Source:{' '}
+                    <a
+                      href={current.dictionary.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline hover:text-white/80"
+                    >
+                      Wiktionary contributors
+                    </a>{' '}
+                    ·{' '}
+                    <a
+                      href="https://creativecommons.org/licenses/by-sa/4.0/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline hover:text-white/80"
+                    >
+                      CC BY-SA 4.0
+                    </a>
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm text-white/70">
+                  {current.dictionary.status === 'not-found'
+                    ? `No definition was found for this word in ${
+                        isFromArabic ? 'Arabic' : langName
+                      }.`
+                    : 'Wiktionary could not be reached right now. The translations above are still available.'}
+                </p>
+              )}
+            </GlassCard>
+          )}
         </>
       )}
 

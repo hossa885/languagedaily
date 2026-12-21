@@ -764,6 +764,234 @@ export const ALL_IDIOMS: Idiom[] = [
       meaning: 'ليس لديّ أي فكرة عن الإجابة تماماً مثلك.',
     },
   },
+  {
+    text: 'Keep your chin up',
+    meaning: 'Stay cheerful and do not lose hope during a difficult time.',
+    de: {
+      text: 'Kopf hoch',
+      meaning: 'In einer schwierigen Zeit zuversichtlich bleiben und die Hoffnung nicht verlieren.',
+    },
+    ar: {
+      text: 'ارفع رأسك ولا تيأس',
+      meaning: 'حافظ على تفاؤلك ولا تفقد الأمل في الأوقات الصعبة.',
+    },
+  },
+  {
+    text: 'Get cold feet',
+    meaning: 'To become nervous and hesitate before doing something.',
+    de: {
+      text: 'Kalte Füße bekommen',
+      meaning: 'Kurz vor einer Entscheidung oder Handlung plötzlich unsicher werden.',
+    },
+    ar: {
+      text: 'ساوره الخوف في اللحظة الأخيرة',
+      meaning: 'الشعور بالتردد أو الخوف قبل الإقدام على أمر ما.',
+    },
+  },
+  {
+    text: 'Make ends meet',
+    meaning: 'To have just enough money to pay for basic needs.',
+    de: {
+      text: 'Über die Runden kommen',
+      meaning: 'Mit dem verfügbaren Geld die notwendigen Ausgaben bezahlen können.',
+    },
+    ar: {
+      text: 'يدبّر أموره',
+      meaning: 'أن يكفي دخله لتغطية احتياجاته الأساسية.',
+    },
+  },
+  {
+    text: 'The early bird catches the worm',
+    meaning: 'People who act early often have an advantage.',
+    de: {
+      text: 'Morgenstund hat Gold im Mund',
+      meaning: 'Wer früh beginnt, hat oft bessere Chancen auf Erfolg.',
+    },
+    ar: {
+      text: 'من سبق لبق',
+      meaning: 'من يبادر مبكراً تكون له غالباً فرصة أفضل.',
+    },
+  },
+  {
+    text: 'Every dog has its day',
+    meaning: 'Everyone gets a chance to succeed at some point.',
+    de: {
+      text: 'Jeder kommt einmal zum Zug',
+      meaning: 'Jeder Mensch erhält irgendwann eine Gelegenheit zum Erfolg.',
+    },
+    ar: {
+      text: 'لكل مجتهد نصيب',
+      meaning: 'يحصل كل شخص على فرصته في النجاح في وقت ما.',
+    },
+  },
+  {
+    text: 'Bite off more than you can chew',
+    meaning: 'To take on more work or responsibility than you can manage.',
+    de: {
+      text: 'Sich zu viel vornehmen',
+      meaning: 'Mehr Aufgaben oder Verantwortung übernehmen, als man bewältigen kann.',
+    },
+    ar: {
+      text: 'حمّل نفسه فوق طاقته',
+      meaning: 'أن يقبل أعمالاً أو مسؤوليات أكثر مما يستطيع إنجازه.',
+    },
+  },
+  {
+    text: 'Back to square one',
+    meaning: 'To have to start again from the beginning.',
+    de: {
+      text: 'Wieder bei null anfangen',
+      meaning: 'Nach einem Rückschlag noch einmal ganz von vorne beginnen müssen.',
+    },
+    ar: {
+      text: 'عاد إلى نقطة الصفر',
+      meaning: 'الاضطرار إلى البدء من البداية مرة أخرى.',
+    },
+  },
+  {
+    text: 'In hot water',
+    meaning: 'To be in trouble because of something you have done.',
+    de: {
+      text: 'In Schwierigkeiten stecken',
+      meaning: 'Wegen des eigenen Verhaltens Ärger oder Probleme haben.',
+    },
+    ar: {
+      text: 'وقع في ورطة',
+      meaning: 'أن يواجه مشكلة أو عواقب بسبب تصرف قام به.',
+    },
+  },
+  {
+    text: 'Go with the flow',
+    meaning: 'To accept a situation and adapt instead of trying to control it.',
+    de: {
+      text: 'Mit dem Strom schwimmen',
+      meaning: 'Eine Situation annehmen und sich anpassen, statt alles kontrollieren zu wollen.',
+    },
+    ar: {
+      text: 'يساير الأمور',
+      meaning: 'قبول مجرى الأمور والتكيف معه بدلاً من محاولة التحكم بكل شيء.',
+    },
+  },
+  {
+    text: 'Take the plunge',
+    meaning: 'To make a bold decision and finally do something you have been considering.',
+    de: {
+      text: 'Den Sprung wagen',
+      meaning: 'Eine mutige Entscheidung treffen und etwas endlich in Angriff nehmen.',
+    },
+    ar: {
+      text: 'يُقدم على الخطوة الجريئة',
+      meaning: 'اتخاذ قرار شجاع والبدء أخيراً بأمر كان يفكر فيه.',
+    },
+  },
+  {
+    text: 'All ears',
+    meaning: 'Listening with full attention and interest.',
+    de: {
+      text: 'Ganz Ohr sein',
+      meaning: 'Aufmerksam und interessiert zuhören.',
+    },
+    ar: {
+      text: 'كله آذان صاغية',
+      meaning: 'الإصغاء بانتباه واهتمام كاملين.',
+    },
+  },
+  {
+    text: 'Not my cup of tea',
+    meaning: 'Not something that I enjoy or prefer.',
+    de: {
+      text: 'Nicht mein Fall sein',
+      meaning: 'Etwas nicht mögen oder nicht den eigenen Vorlieben entsprechend finden.',
+    },
+    ar: {
+      text: 'ليس من اهتماماتي',
+      meaning: 'شيء لا أحبه أو لا يناسب ذوقي.',
+    },
+  },
+  {
+    text: 'A tough nut to crack',
+    meaning: 'A difficult problem or person to understand or deal with.',
+    de: {
+      text: 'Eine harte Nuss',
+      meaning: 'Ein schwieriges Problem oder eine schwer zu durchschauende Person.',
+    },
+    ar: {
+      text: 'مشكلة يصعب حلها',
+      meaning: 'مشكلة معقدة أو شخص يصعب فهمه والتعامل معه.',
+    },
+  },
+  {
+    text: 'Cross that bridge when you come to it',
+    meaning: 'Do not worry about a problem before it actually happens.',
+    de: {
+      text: 'Wenn es so weit ist, finden wir eine Lösung',
+      meaning: 'Sich erst dann mit einem Problem beschäftigen, wenn es tatsächlich auftritt.',
+    },
+    ar: {
+      text: 'لكل حادث حديث',
+      meaning: 'لا تقلق بشأن مشكلة قبل أن تحدث، وتعامل معها حين تأتي.',
+    },
+  },
+  {
+    text: 'A penny for your thoughts',
+    meaning: 'A friendly way to ask what someone is thinking about.',
+    de: {
+      text: 'Was geht dir gerade durch den Kopf?',
+      meaning: 'Eine freundliche Frage danach, worüber jemand gerade nachdenkt.',
+    },
+    ar: {
+      text: 'بماذا تفكر؟',
+      meaning: 'طريقة ودودة لسؤال شخص عما يشغل باله.',
+    },
+  },
+  {
+    text: 'Put your foot in your mouth',
+    meaning: 'To say something embarrassing or inappropriate by mistake.',
+    de: {
+      text: 'Ins Fettnäpfchen treten',
+      meaning: 'Aus Versehen etwas Peinliches oder Unpassendes sagen.',
+    },
+    ar: {
+      text: 'قال كلاماً أحرجه',
+      meaning: 'أن يقول المرء دون قصد شيئاً محرجاً أو غير مناسب.',
+    },
+  },
+  {
+    text: 'Burn your bridges',
+    meaning: 'To damage a relationship or opportunity so that you cannot return to it.',
+    de: {
+      text: 'Alle Brücken hinter sich abbrechen',
+      meaning: 'Eine Beziehung oder Möglichkeit so beschädigen, dass eine Rückkehr kaum möglich ist.',
+    },
+    ar: {
+      text: 'قطع كل جسور العودة',
+      meaning: 'إفساد علاقة أو فرصة بحيث يصبح الرجوع إليها صعباً.',
+    },
+  },
+  {
+    text: 'Up in the air',
+    meaning: 'Not yet decided or settled.',
+    de: {
+      text: 'Noch in der Schwebe sein',
+      meaning: 'Noch nicht entschieden oder endgültig geklärt sein.',
+    },
+    ar: {
+      text: 'ما زال معلّقاً',
+      meaning: 'لم يُحسم أو يُتفق عليه بعد.',
+    },
+  },
+  {
+    text: 'Hold your horses',
+    meaning: 'Wait and be patient before doing something.',
+    de: {
+      text: 'Immer mit der Ruhe',
+      meaning: 'Warten und geduldig bleiben, bevor man etwas unternimmt.',
+    },
+    ar: {
+      text: 'تمهّل قليلاً',
+      meaning: 'انتظر وتحلّ بالصبر قبل القيام بشيء ما.',
+    },
+  },
 ];
 
 const DAYS_PER_BLOCK = 31;

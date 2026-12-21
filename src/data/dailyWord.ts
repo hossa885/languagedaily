@@ -157,7 +157,7 @@ function ensureTranslationCacheLoaded(): void {
     if (!raw) return;
     const entries = JSON.parse(raw) as unknown;
     if (!Array.isArray(entries)) return;
-    for (const item of entries) {
+    for (const item of entries.slice(-MAX_SECOND_SENTENCE_CACHE)) {
       if (
         Array.isArray(item) &&
         typeof item[0] === 'string' &&
@@ -208,6 +208,152 @@ async function fetchTextWithTimeout(url: string): Promise<string | null> {
     return null;
   } finally {
     window.clearTimeout(timer);
+  }
+}
+
+export interface WiktionarySense {
+  partOfSpeech: string;
+  definition: string;
+  examples: { text: string; translation?: string }[];
+}
+
+export type WiktionaryLookupResult =
+  | {
+      status: 'found';
+      language: string;
+      senses: WiktionarySense[];
+      sourceUrl: string;
+    }
+  | { status: 'not-found' }
+  | { status: 'unavailable' };
+
+interface WiktionaryDefinition {
+  definition?: unknown;
+  examples?: unknown;
+  parsedExamples?: unknown;
+}
+
+interface WiktionaryPart {
+  partOfSpeech?: unknown;
+  definitions?: unknown;
+}
+
+const WIKTIONARY_LANGUAGE_CODES: Record<string, string[]> = {
+  no: ['nb', 'nn', 'no'],
+  zh: ['zh', 'cmn'],
+};
+
+function wiktionaryText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) => {
+      const point = Number.parseInt(code, 16);
+      return point <= 0x10ffff ? String.fromCodePoint(point) : '';
+    })
+    .replace(/&#(\d+);/g, (_match, code: string) => {
+      const point = Number.parseInt(code, 10);
+      return point <= 0x10ffff ? String.fromCodePoint(point) : '';
+    })
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+([,.;:!?%)\]])/g, '$1')
+    .replace(/([\[(])\s+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseWiktionarySenses(
+  parts: unknown[],
+): WiktionarySense[] {
+  const senses: WiktionarySense[] = [];
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') continue;
+    const item = part as WiktionaryPart;
+    const partOfSpeech =
+      typeof item.partOfSpeech === 'string' ? item.partOfSpeech : '';
+    if (!Array.isArray(item.definitions)) continue;
+
+    for (const rawDefinition of item.definitions) {
+      if (!rawDefinition || typeof rawDefinition !== 'object') continue;
+      const definition = rawDefinition as WiktionaryDefinition;
+      const text = wiktionaryText(definition.definition);
+      if (!text) continue;
+
+      const examples: { text: string; translation?: string }[] = [];
+      if (Array.isArray(definition.parsedExamples)) {
+        for (const rawExample of definition.parsedExamples.slice(0, 2)) {
+          if (!rawExample || typeof rawExample !== 'object') continue;
+          const example = rawExample as { example?: unknown; translation?: unknown };
+          const exampleText = wiktionaryText(example.example);
+          if (!exampleText) continue;
+          const translation = wiktionaryText(example.translation);
+          examples.push({
+            text: exampleText,
+            ...(translation ? { translation } : {}),
+          });
+        }
+      }
+
+      if (examples.length === 0 && Array.isArray(definition.examples)) {
+        for (const rawExample of definition.examples.slice(0, 2)) {
+          const exampleText = wiktionaryText(rawExample);
+          if (!exampleText) continue;
+          examples.push({ text: exampleText });
+        }
+      }
+
+      senses.push({ partOfSpeech, definition: text, examples });
+      if (senses.length === 6) return senses;
+    }
+  }
+  return senses;
+}
+
+export async function lookupWiktionaryEntry(
+  word: string,
+  language: string,
+): Promise<WiktionaryLookupResult> {
+  const normalizedWord = word.trim();
+  const normalizedLanguage = (language || 'en').trim().toLowerCase().split('-')[0];
+  if (!normalizedWord || !normalizedLanguage) return { status: 'not-found' };
+
+  const pageTitle = normalizedWord.replace(/\s+/g, '_');
+  const apiUrl = `https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(pageTitle)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TRANSLATE_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(apiUrl, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (response.status === 404) return { status: 'not-found' };
+    if (!response.ok) return { status: 'unavailable' };
+
+    const data = (await response.json()) as Record<string, unknown>;
+    const languageCodes =
+      WIKTIONARY_LANGUAGE_CODES[normalizedLanguage] || [normalizedLanguage];
+    const parts = languageCodes.flatMap((code) =>
+      Array.isArray(data[code]) ? (data[code] as unknown[]) : [],
+    );
+    const senses = parseWiktionarySenses(parts);
+    if (senses.length === 0) return { status: 'not-found' };
+
+    return {
+      status: 'found',
+      language: normalizedLanguage,
+      senses,
+      sourceUrl: `https://en.wiktionary.org/wiki/${encodeURIComponent(pageTitle)}`,
+    };
+  } catch {
+    return { status: 'unavailable' };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -370,6 +516,69 @@ export interface SecondSentencePayload {
   arSentence2: string;
 }
 
+const SECOND_SENTENCE_CACHE_KEY = 'linguadaily_sentence2_cache_v1';
+const MAX_SECOND_SENTENCE_CACHE = 120;
+const secondSentenceCache = new Map<string, SecondSentencePayload>();
+let secondSentenceCacheLoaded = false;
+
+function isSecondSentencePayload(value: unknown): value is SecondSentencePayload {
+  if (!value || typeof value !== 'object') return false;
+  const payload = value as Partial<SecondSentencePayload>;
+  return (
+    typeof payload.targetSentence2 === 'string' &&
+    typeof payload.enSentence2 === 'string' &&
+    typeof payload.deSentence2 === 'string' &&
+    typeof payload.arSentence2 === 'string'
+  );
+}
+
+function ensureSecondSentenceCacheLoaded(): void {
+  if (secondSentenceCacheLoaded) return;
+  secondSentenceCacheLoaded = true;
+  if (typeof window === 'undefined') return;
+
+  try {
+    const raw = window.localStorage.getItem(SECOND_SENTENCE_CACHE_KEY);
+    if (!raw) return;
+    const entries = JSON.parse(raw) as unknown;
+    if (!Array.isArray(entries)) return;
+    for (const item of entries) {
+      if (
+        Array.isArray(item) &&
+        typeof item[0] === 'string' &&
+        isSecondSentencePayload(item[1])
+      ) {
+        secondSentenceCache.set(item[0], item[1]);
+      }
+    }
+  } catch {
+    // Ignore invalid cached sentence data.
+  }
+}
+
+function saveSecondSentenceCacheEntry(
+  key: string,
+  payload: SecondSentencePayload,
+): void {
+  if (secondSentenceCache.size >= MAX_SECOND_SENTENCE_CACHE) {
+    const oldest = secondSentenceCache.keys().next().value;
+    if (oldest) secondSentenceCache.delete(oldest);
+  }
+  secondSentenceCache.set(key, payload);
+  if (typeof window === 'undefined') return;
+
+  try {
+    window.localStorage.setItem(
+      SECOND_SENTENCE_CACHE_KEY,
+      JSON.stringify(
+        Array.from(secondSentenceCache.entries()).slice(-MAX_SECOND_SENTENCE_CACHE),
+      ),
+    );
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
 export async function fetchSecondSentence(params: {
   enWord: string;
   targetWord: string;
@@ -379,6 +588,17 @@ export async function fetchSecondSentence(params: {
   register: Register;
 }): Promise<SecondSentencePayload> {
   const { enWord, targetWord, enSentence1, targetLang, level, register } = params;
+  const cacheKey = JSON.stringify([
+    targetLang,
+    level,
+    register,
+    enWord,
+    targetWord,
+    enSentence1,
+  ]);
+  ensureSecondSentenceCacheLoaded();
+  const cached = secondSentenceCache.get(cacheKey);
+  if (cached) return cached;
 
   if (!backendApiDisabled) {
     try {
@@ -399,12 +619,14 @@ export async function fetchSecondSentence(params: {
       } else if (resp.ok) {
         const data = (await resp.json()) as Partial<SecondSentencePayload>;
         if (data.targetSentence2 && data.enSentence2) {
-          return {
+          const result = {
             targetSentence2: data.targetSentence2,
             enSentence2: data.enSentence2,
             deSentence2: data.deSentence2 || '',
             arSentence2: data.arSentence2 || '',
           };
+          saveSecondSentenceCacheEntry(cacheKey, result);
+          return result;
         }
       }
     } catch {
