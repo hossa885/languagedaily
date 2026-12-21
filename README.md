@@ -23,13 +23,6 @@ View your app in AI Studio: https://ai.studio/apps/3c47b323-07f8-4a1a-ac1b-6ddc3
 
 ## Android APK updates
 
-The GitHub Actions workflow creates a signed release APK with a version code that increases on each workflow run. Add these repository Actions secrets so every APK uses the same signing key:
+The GitHub Actions workflow creates a debug APK with an increasing version code. It caches the generated debug signing key and refreshes the cache twice a week, so new APKs use the same signature without requiring signing secrets.
 
-- `ANDROID_KEYSTORE_BASE64`
-- `ANDROID_KEYSTORE_PASSWORD`
-- `ANDROID_KEY_ALIAS`
-- `ANDROID_KEY_PASSWORD`
-
-Create a keystore locally with `keytool -genkeypair -v -keystore linguadaily-release.jks -alias linguadaily -keyalg RSA -keysize 2048 -validity 10000`. On Windows PowerShell, convert it to Base64 with `[Convert]::ToBase64String([IO.File]::ReadAllBytes("linguadaily-release.jks"))` and save that value as `ANDROID_KEYSTORE_BASE64`. Store the alias and passwords as the other secrets. Never commit the keystore or its passwords.
-
-The previous workflow produced debug APKs signed with a temporary GitHub Actions key, which cannot be reused for updates. Android will require uninstalling that old build once to switch to the new persistent release key. After that migration, install each new APK directly over the previous version.
+This debug APK is for direct testing and installation, not Google Play distribution. The previous workflow used a temporary signing key that cannot be reused. Android may require uninstalling that old build once to switch to the cached key; after that, new APKs can be installed directly over the previous version.
