@@ -72,17 +72,108 @@ jobs:
               manifest_path.write_text(text)
           PY
 
-      - name: Build Android APK
+      - name: Configure Android release version
+        env:
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          gradle_path = Path('android/app/build.gradle')
+          text = gradle_path.read_text()
+          version_code = os.environ['ANDROID_VERSION_CODE']
+
+          text, code_count = re.subn(
+              r'(?m)^(\s*versionCode\s*=?\s*)\d+\s*$',
+              lambda match: f'{match.group(1)}{version_code}',
+              text,
+              count=1,
+          )
+          text, name_count = re.subn(
+              r'(?m)^(\s*versionName\s+)["\'][^"\']+["\']\s*$',
+              lambda match: f'{match.group(1)}"1.0.{version_code}"',
+              text,
+              count=1,
+          )
+          if code_count != 1 or name_count != 1:
+              raise SystemExit('Could not set Android versionCode/versionName.')
+
+          build_types = re.search(r'(?m)^(\s*)buildTypes\s*\{', text)
+          if not build_types:
+              raise SystemExit('Could not find Android buildTypes in build.gradle.')
+
+          indent = build_types.group(1)
+          inner = indent + '    '
+          signing_config = (
+              f'{indent}signingConfigs {{\n'
+              f'{inner}release {{\n'
+              f'{inner}    storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))\n'
+              f'{inner}    storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+              f'{inner}    keyAlias System.getenv("ANDROID_KEY_ALIAS")\n'
+              f'{inner}    keyPassword System.getenv("ANDROID_KEY_PASSWORD")\n'
+              f'{inner}}}\n'
+              f'{indent}}}\n\n'
+          )
+          text = text[:build_types.start()] + signing_config + text[build_types.start():]
+
+          build_types = re.search(r'(?m)^(\s*)buildTypes\s*\{', text)
+          if not build_types:
+              raise SystemExit('Could not find Android buildTypes in build.gradle.')
+          release_build = re.search(
+              r'(?m)^(\s*)release\s*\{',
+              text[build_types.end():],
+          )
+          if not release_build:
+              raise SystemExit('Could not find the release build type in build.gradle.')
+          release_indent = release_build.group(1)
+          release_start = build_types.end() + release_build.start()
+          release_config = (
+              f'{release_indent}release {{\n'
+              f'{release_indent}    signingConfig signingConfigs.release'
+          )
+          text = (
+              text[:release_start]
+              + release_config
+              + text[release_start + len(release_build.group(0)):]
+          )
+          gradle_path.write_text(text)
+          PY
+
+      - name: Prepare Android release signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || \
+             [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || \
+             [ -z "$ANDROID_KEY_ALIAS" ] || \
+             [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Configure all Android signing secrets before building the APK."
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/languagedaily-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Build signed Android APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LinguaDaily-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
 
       - name: Upload Pages Artifact
         uses: actions/upload-pages-artifact@v3
