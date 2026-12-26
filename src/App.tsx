@@ -198,11 +198,16 @@ export default function App() {
       const id = CATALOG_ENTRIES.indexOf(entry);
       const [enWord, enSentence] = textForRegister(entry, currentStore.register);
 
-      const [word, sentence] = await Promise.all([
+      const own = enWord === entry.word && enSentence === entry.sentence
+        ? code === 'de' ? [entry.deWord, entry.deSentence]
+        : code === 'ar' ? [entry.arWord, entry.arSentence] : null
+        : null;
+      const [word, sentence] = own?.[0] && own[1] ? own : await Promise.all([
         translateWithFallback(enWord, code),
         translateWithFallback(enSentence, code),
       ]);
 
+      if (requestedKeyRef.current !== key) return;
       if (!word || !sentence) {
         requestedKeyRef.current = null;
         setLesson(null);
@@ -213,7 +218,7 @@ export default function App() {
         return;
       }
 
-      const styled = enWord !== entry.word;
+      const styled = enWord !== entry.word || enSentence !== entry.sentence;
       const side = async (
         lang: string,
         bundledWord: string,
@@ -252,6 +257,7 @@ export default function App() {
         arS2 = (await translateWithFallback(second.enSentence2, 'ar')) || '';
       }
 
+      if (requestedKeyRef.current !== key) return;
       const built: Lesson = {
         id,
         lang: code,

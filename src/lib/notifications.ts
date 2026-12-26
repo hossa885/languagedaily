@@ -97,7 +97,8 @@ export function getDueSlot(
   const eveningKey = `${today}:evening`;
   const morningKey = `${today}:morning`;
 
-  if (nowMinutes >= eveningMin && !prefs.deliveredSlots.includes(eveningKey)) {
+  if (nowMinutes >= eveningMin) {
+    if (prefs.deliveredSlots.includes(eveningKey)) return null;
     return { slot: 'evening', slotKey: eveningKey };
   }
   if (nowMinutes >= morningMin && !prefs.deliveredSlots.includes(morningKey)) {
